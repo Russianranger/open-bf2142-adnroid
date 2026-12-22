@@ -93,6 +93,7 @@ public class GameActivity extends SDLActivity {
             BotSettings.applyToProfiles(home, settings.bots, settings.botSkill);
             // the launcher's bots for every game the menu starts (the singleplayer page's own count stays 16)
             Os.setenv("BF2142_BOTS", Integer.toString(settings.bots), true);
+            Os.setenv("BF2142_BIG_MAPS", settings.bigMaps == Settings.BIG_LAYOUT ? "layout" : "botarea", true);
             Os.setenv("BF2142_BOT_SKILL", Integer.toString(settings.botSkill), true);
             // frame timings in the log every 10 s (the phone's speed, for bug reports)
             Os.setenv("BF2142_FRAME_STATS", "10", true);

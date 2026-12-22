@@ -19,6 +19,11 @@ final class Settings {
     static final int ONLINE_OFF = 0, ONLINE_NOVGAMES = 1, ONLINE_OPENSPY = 2;
     static final String[] ONLINE_NAMES = {"Off (offline and LAN)", "NovGames", "OpenSpy"};
     int online = ONLINE_OFF;
+    /** Singleplayer and co-op at 32 and 64 players: BIG_LAYOUT plays the map's real 32/64 layout (its control
+     *  points, bases and vehicles; bots only where DICE's bot navigation leads, around the middle control points),
+     *  BIG_BOT_AREA the 16-player bot layer, more bots, with the whole map open to the player. */
+    static final int BIG_LAYOUT = 0, BIG_BOT_AREA = 1;
+    int bigMaps = BIG_LAYOUT;
     /** The local account and soldier name for offline play (made the first time). */
     String name = "Player";
     boolean movies = false; // the intro movies (not played on Android yet: no Bink decoder)
@@ -41,6 +46,7 @@ final class Settings {
         s.graphics = clamp(num(p, "graphics", s.graphics), 0, Graphics.NAMES.length - 1);
         s.renderScale = clamp(num(p, "renderScale", 0), 0, 100);
         s.online = clamp(num(p, "online", 0), 0, ONLINE_NAMES.length - 1);
+        s.bigMaps = clamp(num(p, "bigMaps", BIG_LAYOUT), BIG_LAYOUT, BIG_BOT_AREA);
         String n = p.getProperty("name", s.name).trim();
         if (n.matches("[A-Za-z0-9_\\-\\[\\]]{1,20}")) s.name = n;
         s.movies = num(p, "movies", 0) != 0;
@@ -55,6 +61,7 @@ final class Settings {
         p.setProperty("graphics", Integer.toString(graphics));
         p.setProperty("renderScale", Integer.toString(renderScale));
         p.setProperty("online", Integer.toString(online));
+        p.setProperty("bigMaps", Integer.toString(bigMaps));
         p.setProperty("name", name);
         p.setProperty("movies", movies ? "1" : "0");
         try (FileOutputStream out = new FileOutputStream(file(c))) {

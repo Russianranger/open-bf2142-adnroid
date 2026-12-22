@@ -222,11 +222,14 @@ public class SetupActivity extends Activity {
         heading(root, "Bots");
         note(root, "Bots fight in Singleplayer and in Multiplayer > Create Game with game mode Co-op, at 16, 32 and 64 "
                 + "players; the number below is used for every such game. The retail maps with bot navigation are "
-                + "Cerbere Landing, Fall of Berlin, Suez Canal, Verdun and Belgrade. DICE's bot navigation covers their "
-                + "16-player area: at 32 and 64 the whole map is open to you and the bots fight in that area. Many bots "
-                + "slow the phone down.");
+                + "Cerbere Landing, Fall of Berlin, Suez Canal, Verdun and Belgrade, and DICE's bot navigation covers "
+                + "only their 16-player area. Many bots slow the phone down.");
         slider(root, "Number of bots", 0, 63, settings.bots, v -> settings.bots = v);
         slider(root, "Bot skill (%)", 0, 100, settings.botSkill, v -> settings.botSkill = v);
+        choice(root, "Maps at 32 and 64 players", new String[] {
+                "Real 32/64 map (bots only at the middle control points, few of them)",
+                "16-player bot area with the whole map open (every bot fights)"},
+                settings.bigMaps, v -> settings.bigMaps = v);
         final CheckBox unlocks = check(root, "All weapons and unlocks (off: the kits' own weapons; no stats server ranks you up)", settings.allUnlocks);
 
         heading(root, "Graphics");
@@ -238,24 +241,49 @@ public class SetupActivity extends Activity {
                 v -> settings.renderScale = v == 0 ? 0 : Math.max(30, v));
 
         heading(root, "Touch controls");
-        note(root, "Only the buttons that work right now are shown and MORE holds every other key. In menus a tap "
-                + "is a click and KEYS opens the keyboard for text fields (account and soldier names, IP addresses).");
-        choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used)",
+        note(root, "Only the buttons that work right now are shown and MORE holds every other key. SPOT and ORDERS: "
+                + "tap to spot or for the middle entry; hold, slide to an entry of the commo rose and lift to send it. "
+                + "In menus a tap is a click and KEYS opens the keyboard for text fields (account and soldier names, IP "
+                + "addresses).");
+        choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used; a touch shows them)",
                 new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
+        TextView padHelp = new TextView(this);
+        padHelp.setTextColor(Color.LTGRAY);
+        padHelp.setText("Gamepad: left stick move (click: sprint), right stick look or aim, RT fire, LT aim, A jump, "
+                + "B crouch, X reload, Y enter/exit, LB radio (hold, aim, RT to send), RB next weapon, right stick "
+                + "click camera, d-pad prone / pick up kit / squad orders / map, Start menu, Select score. A mouse and "
+                + "a keyboard work as on a PC.");
+        root.addView(padHelp);
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
         slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
         choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
-        choice(root, "Aiming in tanks, walkers, gunner seats and transports",
+        choice(root, "Aiming in tanks, walkers, gunner seats, hover vehicles and boats",
                 new String[] {"Stick (hold to keep turning)", "Drag"}, touch.vehicleDrag ? 1 : 0, v -> touch.vehicleDrag = v == 1);
         slider(root, "Turret stick speed (%)", 50, 200, touch.turret, v -> touch.turret = v);
+        slider(root, "Turret stick up and down speed (% of sideways)", 40, 100, touch.turretVertical, v -> touch.turretVertical = v);
         slider(root, "Flight stick speed, gunships and transports (%)", 25, 300, touch.flight, v -> touch.flight = v);
+        final CheckBox heliTilt = check(root, "Gunships and transports: the right stick tilts them and they level "
+                + "themselves when let go (off: the stick turns them, like a mouse)", touch.heliTilt);
+        slider(root, "Gunship and transport lean at full stick (degrees)", 5, 35, touch.heliTiltMax, v -> touch.heliTiltMax = v);
+        choice(root, "WPN tap", new String[] {"Previous weapon", "Next weapon"}, touch.wpnNext ? 1 : 0, v -> touch.wpnNext = v == 1);
+        slider(root, "EXIT hold (ms; ejecting and aircraft seats +100)", 0, 800, touch.exitHold, v -> touch.exitHold = v);
+        slider(root, "Shortest key press (ms)", 80, 200, touch.minPress, v -> touch.minPress = v);
         slider(root, "Button size (%)", 80, 120, touch.size, v -> touch.size = v);
         slider(root, "Button visibility (%)", 30, 150, touch.opacity, v -> touch.opacity = v);
-        final CheckBox crouchToggle = check(root, "CROUCH stays down until pressed again", touch.crouchToggle);
+        final CheckBox crouchToggle = check(root, "CROUCH stays down until pressed again (also DUCK in turrets)", touch.crouchToggle);
+        final CheckBox rezoom = check(root, "Zoom back in after a bolt-action shot", touch.rezoom);
         final CheckBox autoReload = check(root, "Reload a gun whose magazine stays empty", touch.autoReload);
+        final CheckBox forwardLock = check(root, "Forward lock: lift the left thumb in the stick's top ring for RUN, CRUISE or THR", touch.forwardLock);
+        final CheckBox pedalLand = check(root, "Pedals in tanks, walkers, cars, hover vehicles and boats: hold GAS to "
+                + "drive and BRAKE to brake or reverse; the stick only steers (no CRUISE lock)", (touch.pedals & 1) != 0);
+        final CheckBox pedalJet = check(root, "Pedals in jets: hold THR+ for throttle, AB for afterburner, THR- to slow "
+                + "down; the stick is the rudder (no THR lock)", (touch.pedals & 2) != 0);
+        final CheckBox pedalHeli = check(root, "Pedals in gunships and transports: hold UP or DOWN to climb or descend; "
+                + "the stick only turns", (touch.pedals & 4) != 0);
+        final CheckBox leftFire = check(root, "Left FIRE in seats that cannot move (gunners, passengers)", touch.leftFire);
         final CheckBox hints = check(root, "Control hints (stick legends, one-time tips)", touch.hints);
+        final CheckBox invertFlight = check(root, "Flight stick: push up for nose up (off: push up for nose down)", touch.invertFlight);
         final CheckBox haptics = check(root, "Vibrate on button press", touch.haptics);
-        final CheckBox invertFlight = check(root, "Flight stick: push up for nose up", touch.invertFlight);
         Button resetLayout = new Button(this);
         resetLayout.setText("Reset EDIT HUD (every moved, resized, hidden or added touch control goes back)");
         resetLayout.setOnClickListener(v -> {
@@ -294,10 +322,15 @@ public class SetupActivity extends Activity {
         play.setText("Play");
         play.setOnClickListener(v -> {
             touch.crouchToggle = crouchToggle.isChecked();
+            touch.rezoom = rezoom.isChecked();
             touch.autoReload = autoReload.isChecked();
+            touch.forwardLock = forwardLock.isChecked();
+            touch.pedals = (pedalLand.isChecked() ? 1 : 0) | (pedalJet.isChecked() ? 2 : 0) | (pedalHeli.isChecked() ? 4 : 0);
+            touch.leftFire = leftFire.isChecked();
             touch.hints = hints.isChecked();
             touch.haptics = haptics.isChecked();
             touch.invertFlight = invertFlight.isChecked();
+            touch.heliTilt = heliTilt.isChecked();
             touch.save(this);
             settings.allUnlocks = unlocks.isChecked();
             String typed = nameField.getText().toString().trim();
@@ -524,7 +557,9 @@ public class SetupActivity extends Activity {
         label.setText(name);
         root.addView(label);
         RadioGroup group = new RadioGroup(this);
-        group.setOrientation(options.length > 3 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
+        boolean longLabels = false;
+        for (String o : options) if (o.length() > 30) longLabels = true;
+        group.setOrientation(options.length > 3 || longLabels ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
         final int base = choiceIds;
         choiceIds += 100;
         for (int i = 0; i < options.length; i++) {

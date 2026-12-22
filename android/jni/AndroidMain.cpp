@@ -111,12 +111,15 @@ JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_native
     fprintf(stderr, "%s\n", jstr(env, line).c_str());
 }
 
-// 1 while the game holds the mouse (relative mode: playing), 0 in menus and on the HUD's screens.
+// 1 while playing: the game holds the mouse (relative mode), or a comm rose is open (the game lets the mouse go
+// to point at its entries, and the touch controls steer it from the SPOT or ORDERS finger as in play); 0 in
+// menus and on the HUD's screens.
+extern "C" int bf2142AndroidRoseOpen();
 JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativeInGame(JNIEnv*, jclass)
 {
     SDL_Window* window = SDL_GetKeyboardFocus();
     if (!window) window = SDL_GetMouseFocus();
-    return window && SDL_GetWindowRelativeMouseMode(window) ? 1 : 0;
+    return (window && SDL_GetWindowRelativeMouseMode(window)) || bf2142AndroidRoseOpen() ? 1 : 0;
 }
 
 // The local player's situation for the touch controls (engine side: Main/AndroidState.cpp).

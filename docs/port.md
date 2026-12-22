@@ -59,6 +59,15 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   the 16-player area, so most bots stood at their bases (Verdun 64, 40 bots: 5 kills in 4 minutes, against 18 in
   3 with the bot layer). `MapSizes.java` / `tools/map_sizes.py` list the sizes in the levels' `.desc`, and the
   menu's map scan lists them (the archives stay untouched).
+- `BF2142_BIG_MAPS=layout` (the launcher's default "Real 32/64 map"): the conquest layout of the chosen size;
+  only the control points from which the navigation reaches the bot layer's first order position (Game/
+  PortReach.h, findPath) get bot areas and the nearest base's team, and bots spawn only at spawn points that
+  reach it (on Verdun 64: Valley Farm and Church, so few bots). The other choice keeps the bot layer with the
+  big combat area.
+- Touch: an open comm rose (Q / T) keeps the touch controls in play (nativeInGame, HUD mode 3 published from
+  Viewer.cpp's pointer reason "comm-rose"); the SPOT / ORDERS finger steers BF2142's rose pointer in screen
+  pixels (ROSE_GAIN 2.2) and the entry is sent when Q / T goes up (no click: it would send twice). Vehicle
+  pitch, roll and height are published for the tilt mode and altitude hold.
 - `BF2142_BOTS` / `BF2142_BOT_SKILL`: the launcher's bots for every game the menu starts (the singleplayer page
   sets 16 itself). `BF2142_SETTINGS_DEFAULTS`: the launcher's graphics as the defaults of a profile made in game.
 - The Android keyboard: SDL shows it whenever text input starts, and the engine starts text input whenever a

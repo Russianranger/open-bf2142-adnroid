@@ -96,6 +96,8 @@ public class FpsPad extends View {
     private static final float STICK_R = 0.15f, AIM_R = 0.14f, AIM_DEAD = 0.025f, AIM_SPAN = 0.115f, FLIGHT_R = 0.16f;
     /** Mouse counts per drag pixel at 100 % look speed on a 420 dpi (density 2.625) screen. */
     private static final float LOOK_SPEED = 0.55f;
+    /** Screen pixels of the rose pointer per pixel the SPOT / ORDERS finger slides (BF2142's pointer roses). */
+    private static final float ROSE_GAIN = 2.2f;
     /** Mouse counts per engine tick that BF2 reads as input 1.0: the map's axis scale 0.03 x its mouse
      *  sensitivity (ControlMap.cpp, NativeMouseDevice.cpp): land and sea 1.0, jet 1.7, helicopter 3. */
     private static final float TICK_LAND = 33.3f, TICK_JET = 19.6f, TICK_HELI = 11.1f;
@@ -2216,9 +2218,10 @@ public class FpsPad extends View {
                     roseEnd();                           // the game closed it: a click now would fire
                     break;
                 }
-                tap(LMB, 0);
+                // BF2142 sends the entry under its pointer when Q / T goes up (a click there would send it
+                // twice): no click, only the release, once the pointer has settled
                 roseStep = ROSE_LET_GO;
-                roseAt = now + minHold() + ROSE_SETTLE;  // the click is read while Q / T is still down
+                roseAt = now + ROSE_SETTLE;
                 break;
             default:
                 if (now >= roseAt) roseEnd();
@@ -2775,8 +2778,10 @@ public class FpsPad extends View {
                 break;
             case D_ROSE: {
                 // a fixed gain (the rose's size does not follow the look setting); held back until the
-                // game shows the rose, so a quick flick does not turn the view instead
-                float k = LOOK_SPEED * 2.625f / density;
+                // game shows the rose, so a quick flick does not turn the view instead. BF2142's rose follows
+                // the game's own pointer in screen pixels: its entries lie about a fifth of the screen's height
+                // from the middle, which a finger reaches by sliding half of that
+                float k = ROSE_GAIN;
                 t.bufX += (t.x - t.lx) * k;
                 t.bufY += (t.y - t.ly) * k;
                 if (roseOpen) {
