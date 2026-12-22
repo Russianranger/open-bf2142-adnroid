@@ -82,15 +82,9 @@ public class SetupActivity extends Activity {
         root.setGravity(Gravity.CENTER);
         root.addView(title());
         status = new TextView(this);
-        status.setText("Open-source engine for Battlefield 2142 (a rewrite of the game's code).\n"
-                + "The game data is not included in this app.\n\n"
-                + "Copy your own Battlefield 2142 to the phone and choose its folder below:\n"
-                + "- the installer: the folder holding Setup (data1.hdr, data1.cab, data2.cab) and the patches "
-                + "BF2142_Update_1.50.exe and BF2142_Patch_1.51.exe, e.g. \"Battlefield_2142_Win_Setup_EN\". It is "
-                + "unpacked and patched to 1.51 here (about 2.4 GB; nothing in it is run), or\n"
-                + "- an installed Battlefield 2142 1.51 (the folder holding \"mods\" and \"python\"), which is copied "
-                + "without its Windows programs.\n\n"
-                + "Alternatively copy a game folder made on a PC (tools/isextract) over USB to:\n" + game.getAbsolutePath());
+        status.setText("Battlefield 2142 for Android.\n"
+                + "The game files are not included.\n\n"
+                + "Copy your Battlefield 2142 game files to the phone, then choose their folder below.");
         status.setTextSize(15);
         status.setTextColor(Color.LTGRAY);
         status.setGravity(Gravity.CENTER);
