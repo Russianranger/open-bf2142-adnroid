@@ -101,6 +101,12 @@ public class FpsPad extends View {
     /** Mouse counts per engine tick that BF2 reads as input 1.0: the map's axis scale 0.03 x its mouse
      *  sensitivity (ControlMap.cpp, NativeMouseDevice.cpp): land and sea 1.0, jet 1.7, helicopter 3. */
     private static final float TICK_LAND = 33.3f, TICK_JET = 19.6f, TICK_HELI = 11.1f;
+    /** Mouse counts per second at full deflection of the turret stick in BF2142, whose seats turn their guns by
+     *  0.15 degrees a count (Viewer.cpp) up to the gun's own speed, whatever the frame rate: 90 degrees a second,
+     *  past a tank turret's or a walker torso's top speed, so the stick's travel spans their whole range. (BF2's
+     *  rate, TICK_LAND per frame, gave 150-300 degrees a second here: the turret swung at full speed from a
+     *  slight push.) */
+    private static final float AIM_RATE_LAND = 600f;
 
     private static final float[] PETAL_X = {0, 0.164f, 0.228f, 0.292f, 0.164f, 0.228f, 0.292f, 0.356f, 0.356f};
     private static final float[] PETAL_Y = {0, 0.354f, 0.354f, 0.354f, 0.506f, 0.506f, 0.506f, 0.354f, 0.506f};
@@ -2845,7 +2851,7 @@ public class FpsPad extends View {
             Track t = tracks.valueAt(i);
             if (t.drag == D_AIM || t.drag == D_CAM) {
                 float perTick = t.drag == D_AIM ? TICK_LAND : sit == HELI ? TICK_HELI : TICK_JET;
-                float rate = perTick * fps * settings.turret / 100f;      // counts per second at full deflection
+                float rate = (t.drag == D_AIM ? AIM_RATE_LAND : perTick * fps) * settings.turret / 100f;  // counts/s at full
                 float dx = t.x - t.ax, dy = t.y - t.ay;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 float u = Math.max(0f, Math.min(1f, (d - AIM_DEAD * h) / (AIM_SPAN * h)));
@@ -2981,7 +2987,7 @@ public class FpsPad extends View {
         float rate, yScale = 1f;
         switch (sit) {
             case TANK: case CAR: case BOAT: case GUNNER: case PASSENGER:
-                rate = TICK_LAND * fps * settings.turret / 100f;
+                rate = AIM_RATE_LAND * settings.turret / 100f;
                 yScale = settings.turretVertical / 100f;
                 break;
             case JET:
