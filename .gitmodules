@@ -1,0 +1,3 @@
+[submodule "engine"]
+	path = engine
+	url = https://github.com/ekwoka/Battlefield-2142-Decomp

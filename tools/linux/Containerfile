@@ -1,0 +1,10 @@
+# PC test build of OpenBF2142 (x86-64 Linux, SDL3 GPU on Vulkan). tools/build_linux.sh uses it.
+# Fedora like the development PC, so the built game runs on the host with the host's Python and OpenAL.
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf -y install --setopt=install_weak_deps=False gcc gcc-c++ cmake ninja-build git pkgconf-pkg-config \
+      python3-devel openal-soft-devel openssl-devel zlib-ng-compat-devel glslang spirv-tools \
+      libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXi-devel libXScrnSaver-devel libXfixes-devel \
+      libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols-devel libdecor-devel libdrm-devel mesa-libgbm-devel \
+      libglvnd-devel vulkan-loader-devel pulseaudio-libs-devel pipewire-devel alsa-lib-devel systemd-devel dbus-devel \
+      tar gzip xz clang lld libcxx-devel libcxxabi-devel llvm \
+    && dnf clean all
