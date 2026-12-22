@@ -26,6 +26,10 @@ typedef struct {
 void isx_set_log(IsxLogFn fn, void* user);
 // Finds the base game's cabinets and the 1.51 patch under `source` and unpacks both into `outRoot`.
 int isx_import(const char* source, const char* outRoot, const IsxOptions* opt);
+// The same with the installer's files given by name (data1.hdr, data1.cab, data2.cab, BF2142_Update_1.50.exe,
+// BF2142_Patch_1.51.exe) and a path each can be read at (on Android: /proc/self/fd/N of a picked document).
+int isx_import_files(const char* const* names, const char* const* paths, int count, const char* outRoot,
+	const IsxOptions* opt);
 
 #ifdef __cplusplus
 }

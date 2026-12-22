@@ -23,6 +23,8 @@ typedef struct {
 } RtpStats;
 
 void rtp_set_log(RtpLogFn fn, void* user);
+// Opens a file to read: a path, or "fd:N" (a duplicate of descriptor N, which the caller keeps open).
+int rtp_open_read(const char* path);
 // Applies the .rtp data at [offset, offset + size) of `file` (named `label` in the log) to the game folder
 // gameRoot in place. Returns 1 when no record failed.
 int rtp_apply(const char* file, unsigned long long offset, unsigned long long size, const char* label,

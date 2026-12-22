@@ -1,0 +1,65 @@
+# OpenBF2142 Android port: design and findings
+
+## Route
+
+- OpenBF2 (the BF2 1.50 reconstruction the BF2 port uses) does not carry over: it rebuilds BF2's own binaries
+  function by function, and BF2142's executable is a later Refractor 2 build with Titans, walkers, drop pods,
+  EMP, its own HUD, menus and network records. Doing that inside OpenBF2 is a reimplementation of its own.
+- [Battlefield-2142-Decomp](https://github.com/ekwoka/Battlefield-2142-Decomp) (2026, AI-written, no use
+  restrictions) is a native C++17 rewrite of BF2142 1.51 that already plays offline: the game's Flash menus,
+  singleplayer, co-op, conquest and Titan mode with bots, vehicles, the HUD, LAN, voice. macOS/arm64 first, on
+  SDL3 + SDL_GPU, OpenAL, embedded Python 3. It builds unchanged on Linux with clang and libc++ (GCC's libstdc++
+  misses some transitive includes the code relies on).
+- The engine is a submodule at `main` (67cfab7, 2026-11-29). Its `pr4-review-fixes` branch has 477 newer
+  commits (to 2026-12-15) not used yet.
+
+## Game data import
+
+The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.50.exe` and
+`BF2142_Patch_1.51.exe`, all InstallShield "Setup Player" self-extracting exes.
+
+- Cabinets: unshield reads `data1.hdr`. The install folder of each file group is the descriptor's string at
+  +0x3a (`<TARGETDIR>\mods\bf2142\Objects` ...). Groups for other languages, PunkBuster, DirectX, the installer
+  and Windows programs are skipped.
+- Self-extracting exes: after the PE image come entries `name\0 path\0 version\0 decimal-size\0 data`. The 1.51
+  patch holds a cabinet set (2 GB data2.cab); the 1.50 update holds a small cabinet set and seven RTPatch files.
+- The 1.51 patch is not complete on its own: it replaces the levels and some archives but not Common, Fonts,
+  Kits, Soldiers, Shaders, Python game modes, AI and Settings, and it does not bring the Northern Strike
+  archives (`*_bp1_*.zip`) that 1.51's `ClientArchives.con` mounts. Those come from the 1.50 update's RTPatch
+  chain: `patch_1_05`, `1_06`, `1_10`, `1_20`, `1_25`, `1_40`, `PATCH.RTP` (1.40 to 1.50).
+- RTPatch 7.00 (version word 0x02bc) differs from rtptool's 2.09 description: one more u32 in the header
+  (cmd_flags at 28, then a combine id = record count), option bit 0x100 adds a directory-index VLI and 0x80 a
+  second VLI (no checksum VLI), type 2 records carry a whole new file as the compressed stream itself (no opcode
+  program), type 3 records carry no data (files to remove; kept). Each source is checked against the record's
+  30-bit rolling checksum before patching, and the result after.
+- Result: base + 1.50 + 1.51 give 2.4 GB whose common archives and all 20 levels match DICE's fingerprints
+  (`tools/check_content.py`).
+- On Android the picked files are SAF documents: the native side reads them through their descriptors
+  ("fd:N", duplicated, read with pread/mmap), since scoped storage may refuse opening them by path.
+
+## Engine changes (patches/0001-openbf2142-android.patch)
+
+- Android build: `libmain.so` (the engine's main renamed `bf2142_main`, called by SDL_main in
+  `android/jni/AndroidMain.cpp`), `-fsigned-char` (the code was written where char is signed), CPython's
+  official Android build as `Python3::Python`, CMake 3.x policies for the script-mode helpers.
+- Vulkan device: SDL asks for clip distances, depth clamping and first-instance indirect draws by default; the
+  renderer uses none and Mali on Vulkan 1.1 lacks some, so they are not requested (anisotropy is dropped if the
+  device refuses it).
+- Textures: the GPU has no BC formats, so BC1/2/3 are decoded to RGBA8 when the format is unsupported.
+  `BF2142_TEXTURE_SKIP` drops more top mip levels of big textures (the launcher's Low 2 / Medium 1 / High 0),
+  since RGBA8 takes 4-8 times the memory (the BF2 port's lesson: Android ends a game that runs out of memory
+  without a crash log). `BF2142_DECODE_BC=1` takes this path on a PC.
+- `BF2142_RENDER_SCALE`: the frame is drawn into a smaller target and blitted to the screen.
+- `BF2142_PYTHON_HOME`: Python's home (the app unpacks the standard library into its files).
+- Touch controls: `publishAndroidState` (main.cpp) publishes the player, weapon, seat and context words in the
+  BF2 port's layouts, so its FpsPad works unchanged.
+- Bot games at every size: a missing gpm_sp / gpm_coop layer at 32 or 64 plays the 16-player one;
+  `MapSizes.java` / `tools/map_sizes.py` list those sizes in the levels' `.desc` (the archives stay untouched).
+- `BF2142_UNLOCKS=0`: human players do not own every unlock.
+
+## Phone notes (to be confirmed on the A25)
+
+- SDL_GPU on Mali-G68 / Vulkan 1.1: untested.
+- Memory with decoded textures at Medium.
+- Touch control keys: BF2142's defaults match BF2's for the keys FpsPad uses (WASD, E, G, R, Space, Ctrl, Z,
+  F1-F8, 1-9, Q / T roses, Caps Lock commander, Tab, M). The parachute is kit slot 9 in BF2142.

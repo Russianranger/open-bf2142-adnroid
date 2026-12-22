@@ -1,0 +1,531 @@
+package io.github.sami16kazah.openbf2142;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * The launcher. First start: the game data is not part of the APK; the player picks the folder of their own
+ * Battlefield 2142 installer (or installed game), which {@link GameImport} turns into the game folder. After
+ * that: the game (mod), bots, unlocks, graphics, touch controls and online settings, and Play.
+ */
+public class SetupActivity extends Activity {
+    private static final int PICK_FOLDER = 1;
+    private static final int ACCENT = Color.rgb(63, 167, 200);
+    private static final int BACKGROUND = Color.rgb(16, 22, 26);
+    private TextView status;
+    private Button pick;
+    private File game;
+
+    static File gameDir(Activity a) {
+        return new File(a.getExternalFilesDir(null), "game");
+    }
+
+    /** The engine's folder (its console tables, symbols/): the working directory of the game. */
+    static File engineDir(Activity a) {
+        return new File(a.getFilesDir(), "engine");
+    }
+
+    /** Python's home: lib/python3.14 holds the standard library. */
+    static File pythonHome(Activity a) {
+        return new File(a.getFilesDir(), "python");
+    }
+
+    /** The build (date and commit, from tools/build_apk.sh): which APK a log came from. */
+    static String buildName(Activity a) {
+        try {
+            return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    /** The game folder is complete: mods/bf2142 with its archives and python/, and no import left half done. */
+    static boolean hasGame(File dir) {
+        return new File(dir, "mods/bf2142/Objects").isDirectory() && new File(dir, "python").isDirectory()
+                && !new File(dir, ".importing").exists();
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        game = gameDir(this);
+        if (hasGame(game)) launcher();
+        else importScreen();
+    }
+
+    // ---- first start: the import ------------------------------------------------------------------
+
+    private void importScreen() {
+        LinearLayout root = column();
+        root.setGravity(Gravity.CENTER);
+        root.addView(title());
+        status = new TextView(this);
+        status.setText("Open-source engine for Battlefield 2142 (a rewrite of the game's code).\n"
+                + "The game data is not included in this app.\n\n"
+                + "Copy your own Battlefield 2142 to the phone and choose its folder below:\n"
+                + "- the installer: the folder holding Setup (data1.hdr, data1.cab, data2.cab) and the patches "
+                + "BF2142_Update_1.50.exe and BF2142_Patch_1.51.exe, e.g. \"Battlefield_2142_Win_Setup_EN\". It is "
+                + "unpacked and patched to 1.51 here (about 2.4 GB; nothing in it is run), or\n"
+                + "- an installed Battlefield 2142 1.51 (the folder holding \"mods\" and \"python\"), which is copied "
+                + "without its Windows programs.\n\n"
+                + "Alternatively copy a game folder made on a PC (tools/isextract) over USB to:\n" + game.getAbsolutePath());
+        status.setTextSize(15);
+        status.setTextColor(Color.LTGRAY);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(0, 32, 0, 32);
+        root.addView(status);
+        pick = new Button(this);
+        pick.setText("Choose Battlefield 2142 folder");
+        pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
+        root.addView(pick);
+        show(root);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri tree = data.getData();
+        pick.setEnabled(false);
+        status.setText("Looking at the folder...");
+        new Thread(() -> runImport(tree)).start();
+    }
+
+    private void runImport(Uri tree) {
+        GameImport imp = new GameImport(this, tree);
+        final StringBuilder log = new StringBuilder();
+        final File logFile = new File(getExternalFilesDir(null), "import.log");
+        String result;
+        boolean ok = false;
+        File mark = new File(game, ".importing");
+        try (FileOutputStream logOut = new FileOutputStream(logFile)) {
+            GameImport.Listener listener = new GameImport.Listener() {
+                long last;
+                @Override public void onLine(String line) {
+                    log.append(line).append('\n');
+                    try {
+                        logOut.write((line + "\n").getBytes("UTF-8"));
+                    } catch (Exception ignored) {
+                    }
+                    say(line);
+                }
+                @Override public void onProgress(String part, int done, int total, String file) {
+                    long now = System.currentTimeMillis();
+                    if (now - last < 250) return;
+                    last = now;
+                    if (part.equals("copy")) say("Copying the game files... " + done + " MB\n" + file);
+                    else say(label(part) + (total > 0 ? " " + done + " / " + total : "") + "\n" + file);
+                }
+            };
+            if (!game.isDirectory() && !game.mkdirs()) throw new Exception("cannot create " + game);
+            mark.mkdirs();
+            String installed = imp.findInstalled(imp.root(), 0);
+            if (installed != null) {
+                imp.fromInstalled(installed, game, listener);
+                ok = true;
+                result = "Copied.";
+            } else {
+                List<String[]> files = imp.findInstaller(imp.root(), 0, new ArrayList<>());
+                if (files.isEmpty()) {
+                    result = "That folder holds neither the Battlefield 2142 installer (Setup with data1.hdr) nor an "
+                            + "installed game (mods and python). Please choose another folder.";
+                } else {
+                    int r = imp.fromInstaller(files, game, Settings.load(this).movies, listener);
+                    ok = r == GameImport.OK;
+                    result = r == GameImport.OK ? "Unpacked."
+                            : r == GameImport.NO_INSTALLER ? "The installer's Setup folder (data1.hdr, data1.cab, data2.cab) is not complete."
+                            : r == GameImport.NO_PATCH ? "The base game is unpacked, but BF2142_Update_1.50.exe or "
+                              + "BF2142_Patch_1.51.exe was not in the folder; both are needed for version 1.51."
+                            : r == GameImport.WRITE_FAILED ? "Files could not be written (is the phone's storage full? About 2.5 GB are needed)."
+                            : "A part of the installer could not be read (an incomplete copy?).";
+                }
+            }
+        } catch (Exception e) {
+            result = "Import failed: " + e;
+        }
+        if (ok) mark.delete();
+        final boolean done = ok;
+        final String text = result + "\n\nDetails: " + logFile.getAbsolutePath();
+        runOnUiThread(() -> {
+            if (done && hasGame(game)) {
+                launcher();
+            } else {
+                pick.setEnabled(true);
+                status.setText(text);
+            }
+        });
+    }
+
+    private static String label(String part) {
+        switch (part) {
+            case "base": return "Unpacking the game...";
+            case "update": return "Unpacking update 1.50...";
+            case "patch": return "Unpacking patch 1.51...";
+            default: return "Patching to 1.50 (" + part + ")...";
+        }
+    }
+
+    private void say(String text) {
+        runOnUiThread(() -> {
+            if (status != null) status.setText(text);
+        });
+    }
+
+    // ---- the launcher -----------------------------------------------------------------------------
+
+    private void launcher() {
+        final Settings settings = Settings.load(this);
+        final TouchSettings touch = TouchSettings.load(this);
+        LinearLayout root = column();
+        root.addView(title());
+        TextView build = new TextView(this);
+        build.setText("build " + buildName(this));
+        build.setTextColor(Color.GRAY);
+        build.setGravity(Gravity.CENTER);
+        root.addView(build);
+
+        heading(root, "Game");
+        final String[][] mods = mods(game);
+        String current = mod(game);
+        int currentIndex = 0;
+        String[] names = new String[mods.length];
+        for (int i = 0; i < mods.length; i++) {
+            names[i] = mods[i][1];
+            if (mods[i][0].equalsIgnoreCase(current)) currentIndex = i;
+        }
+        final int[] modPick = {currentIndex};
+        if (mods.length > 1) choice(root, "Game or mod", names, currentIndex, v -> modPick[0] = v);
+        else note(root, "Battlefield 2142 (add mods by copying them into " + new File(game, "mods") + ")");
+
+        heading(root, "Bots");
+        note(root, "Bots fight in Singleplayer and in Multiplayer > Create Game with game mode Co-op, at 16, 32 and 64 "
+                + "players. The retail maps with bot navigation are Cerbere Landing, Fall of Berlin, Suez Canal, Verdun "
+                + "and Belgrade; it covers their 16-player areas, so 32 and 64 put more bots there. Many bots slow the "
+                + "phone down.");
+        slider(root, "Number of bots", 0, 63, settings.bots, v -> settings.bots = v);
+        slider(root, "Bot skill (%)", 0, 100, settings.botSkill, v -> settings.botSkill = v);
+        final CheckBox unlocks = check(root, "All weapons and unlocks (off: the kits' own weapons; no stats server ranks you up)", settings.allUnlocks);
+
+        heading(root, "Graphics");
+        note(root, "The phone's GPU has no DXT textures, so they are unpacked when loaded: Medium (the default) "
+                + "loads big textures at half size (a quarter of the memory), Low at a quarter. The frame is drawn "
+                + "smaller than the screen and scaled up.");
+        choice(root, "Graphics", Graphics.NAMES, settings.graphics, v -> settings.graphics = v);
+        slider(root, "Drawing resolution (% of the screen; 0 = the graphics setting's)", 0, 100, settings.renderScale,
+                v -> settings.renderScale = v == 0 ? 0 : Math.max(30, v));
+
+        heading(root, "Touch controls");
+        note(root, "Only the buttons that work right now are shown and MORE holds every other key. In menus a tap "
+                + "is a click and KEYS opens the keyboard for text fields (account and soldier names, IP addresses).");
+        choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used)",
+                new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
+        slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
+        slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
+        choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
+        choice(root, "Aiming in tanks, walkers, gunner seats and transports",
+                new String[] {"Stick (hold to keep turning)", "Drag"}, touch.vehicleDrag ? 1 : 0, v -> touch.vehicleDrag = v == 1);
+        slider(root, "Turret stick speed (%)", 50, 200, touch.turret, v -> touch.turret = v);
+        slider(root, "Flight stick speed, gunships and transports (%)", 25, 300, touch.flight, v -> touch.flight = v);
+        slider(root, "Button size (%)", 80, 120, touch.size, v -> touch.size = v);
+        slider(root, "Button visibility (%)", 30, 150, touch.opacity, v -> touch.opacity = v);
+        final CheckBox crouchToggle = check(root, "CROUCH stays down until pressed again", touch.crouchToggle);
+        final CheckBox autoReload = check(root, "Reload a gun whose magazine stays empty", touch.autoReload);
+        final CheckBox hints = check(root, "Control hints (stick legends, one-time tips)", touch.hints);
+        final CheckBox haptics = check(root, "Vibrate on button press", touch.haptics);
+        final CheckBox invertFlight = check(root, "Flight stick: push up for nose up", touch.invertFlight);
+        Button resetLayout = new Button(this);
+        resetLayout.setText("Reset EDIT HUD (every moved, resized, hidden or added touch control goes back)");
+        resetLayout.setOnClickListener(v -> {
+            File layout = new File(getFilesDir(), TouchLayout.FILE);
+            boolean had = layout.exists();
+            String text = !had ? "The touch layout had no changes." : layout.delete() ? "Touch layout reset." : "Could not reset.";
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        });
+        root.addView(resetLayout);
+
+        heading(root, "Multiplayer");
+        note(root, "LAN games: Multiplayer in the game's menu; phones and PCs on the same Wi-Fi find each other (UDP "
+                + "query port 29900). Players need the same game files and app version.");
+        final CheckBox online = check(root, "Online play: log in to an OpenSpy account in the game's login page (off: "
+                + "offline and LAN; the login page's OK plays offline)", settings.online);
+
+        heading(root, "Log");
+        note(root, "For bug reports: " + new File(getExternalFilesDir(null), "openbf2142.log").getAbsolutePath()
+                + " (the run before it is openbf2142.prev.log; a run that crashed or that Android ended also keeps its "
+                + "log as openbf2142.crash-<date>.log).");
+
+        final Button play = new Button(this);
+        play.setText("Play");
+        play.setOnClickListener(v -> {
+            touch.crouchToggle = crouchToggle.isChecked();
+            touch.autoReload = autoReload.isChecked();
+            touch.hints = hints.isChecked();
+            touch.haptics = haptics.isChecked();
+            touch.invertFlight = invertFlight.isChecked();
+            touch.save(this);
+            settings.allUnlocks = unlocks.isChecked();
+            settings.online = online.isChecked();
+            settings.save(this);
+            setMod(game, mods.length > 0 ? mods[Math.max(0, Math.min(mods.length - 1, modPick[0]))][0] : "bf2142");
+            play.setEnabled(false);
+            play.setText("Preparing...");
+            new Thread(() -> {
+                String error = null;
+                try {
+                    prepareRuntime(msg -> runOnUiThread(() -> play.setText(msg)));
+                } catch (Exception e) {
+                    error = e.toString();
+                }
+                final String err = error;
+                runOnUiThread(() -> {
+                    play.setEnabled(true);
+                    play.setText("Play");
+                    if (err != null) Toast.makeText(this, "Could not prepare the game: " + err, Toast.LENGTH_LONG).show();
+                    else startActivity(new Intent(this, GameActivity.class));
+                });
+            }).start();
+        });
+        root.addView(play, 2);   // under the title and the build
+
+        Button again = new Button(this);
+        again.setText("Import the game files again");
+        again.setOnClickListener(v -> {
+            new File(game, ".importing").mkdirs();   // hasGame() is false until a new import completes
+            recreate();
+        });
+        root.addView(again);
+        show(root);
+    }
+
+    // ---- the runtime the game needs besides the game data --------------------------------------------
+
+    private interface Progress { void say(String text); }
+
+    /** Unpacks the APK's engine tables (assets/engine) and Python's standard library (assets/python-stdlib.zip)
+     *  into the app's files, once per build. */
+    private void prepareRuntime(Progress progress) throws Exception {
+        // singleplayer and co-op at 16, 32 and 64 players in the levels' menus (quick: a few text files)
+        MapSizes.apply(game);
+        File stamp = new File(getFilesDir(), "runtime.version");
+        String version = buildName(this);
+        String had = "";
+        try (java.io.FileInputStream in = new java.io.FileInputStream(stamp)) {
+            had = new String(readAll(in), "UTF-8");
+        } catch (Exception ignored) {
+        }
+        if (had.equals(version) && new File(pythonHome(this), "lib/python3.14/os.py").isFile()) return;
+        progress.say("Unpacking the engine...");
+        File engine = engineDir(this);
+        deleteTree(engine);
+        copyAssets("engine", engine);
+        progress.say("Unpacking Python...");
+        File lib = new File(pythonHome(this), "lib");
+        deleteTree(lib);
+        lib.mkdirs();
+        try (ZipInputStream zip = new ZipInputStream(getAssets().open("python-stdlib.zip"))) {
+            byte[] buf = new byte[1 << 16];
+            for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+                File out = new File(lib, e.getName());
+                if (!out.getCanonicalPath().startsWith(lib.getCanonicalPath())) continue;
+                if (e.isDirectory()) {
+                    out.mkdirs();
+                    continue;
+                }
+                out.getParentFile().mkdirs();
+                try (OutputStream os = new FileOutputStream(out)) {
+                    for (int n; (n = zip.read(buf)) > 0; ) os.write(buf, 0, n);
+                }
+            }
+        }
+        try (FileOutputStream out = new FileOutputStream(stamp)) {
+            out.write(version.getBytes("UTF-8"));
+        }
+    }
+
+    private void copyAssets(String path, File dest) throws Exception {
+        String[] kids = getAssets().list(path);
+        if (kids == null || kids.length == 0) {
+            dest.getParentFile().mkdirs();
+            try (InputStream in = getAssets().open(path); OutputStream out = new FileOutputStream(dest)) {
+                byte[] buf = new byte[1 << 16];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            return;
+        }
+        dest.mkdirs();
+        for (String k : kids) copyAssets(path + "/" + k, new File(dest, k));
+    }
+
+    private static byte[] readAll(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    // ---- mods ------------------------------------------------------------------------------------
+
+    /** The mod the launcher picked (game folder's .mod), "bf2142" by default. */
+    static String mod(File game) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(new File(game, ".mod"))) {
+            String m = new String(readAll(in), "ISO-8859-1").trim();
+            if (m.matches("[A-Za-z0-9_.-]+") && new File(game, "mods/" + m).isDirectory()) return m;
+        } catch (Exception ignored) {
+        }
+        return "bf2142";
+    }
+
+    static void setMod(File game, String mod) {
+        try (FileOutputStream out = new FileOutputStream(new File(game, ".mod"))) {
+            out.write(mod.getBytes("ISO-8859-1"));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Every mod of the game folder (mods/&lt;folder&gt; with a Mod.desc), Battlefield 2142 first: {folder, name}. */
+    static String[][] mods(File game) {
+        List<String[]> out = new ArrayList<>();
+        File[] dirs = new File(game, "mods").listFiles();
+        if (dirs == null) dirs = new File[0];
+        java.util.Arrays.sort(dirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File d : dirs) {
+            String folder = d.getName();
+            if (!d.isDirectory() || !folder.matches("[A-Za-z0-9_.-]+")) continue;
+            boolean desc = false;
+            File[] files = d.listFiles();
+            if (files != null) for (File f : files) if (f.getName().equalsIgnoreCase("mod.desc")) desc = true;
+            if (!desc) continue;
+            String[] entry = {folder, folder.equalsIgnoreCase("bf2142") ? "Battlefield 2142" : folder.replace('_', ' ')};
+            if (folder.equalsIgnoreCase("bf2142")) out.add(0, entry);
+            else out.add(entry);
+        }
+        return out.toArray(new String[0][]);
+    }
+
+    // ---- small UI pieces ---------------------------------------------------------------------------
+
+    private LinearLayout column() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(64, 32, 64, 32);
+        root.setBackgroundColor(BACKGROUND);
+        return root;
+    }
+
+    private void show(LinearLayout root) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BACKGROUND);
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    private TextView title() {
+        TextView title = new TextView(this);
+        title.setText("OpenBF2142");
+        title.setTextSize(26);
+        title.setTextColor(ACCENT);
+        title.setGravity(Gravity.CENTER);
+        return title;
+    }
+
+    private void heading(LinearLayout root, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(ACCENT);
+        t.setTextSize(17);
+        t.setPadding(0, 28, 0, 4);
+        root.addView(t);
+    }
+
+    private void note(LinearLayout root, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.LTGRAY);
+        t.setPadding(0, 0, 0, 8);
+        root.addView(t);
+    }
+
+    private interface IntSink { void set(int value); }
+
+    private void slider(LinearLayout root, final String name, final int min, int max, int value, final IntSink sink) {
+        final TextView label = new TextView(this);
+        label.setTextColor(Color.WHITE);
+        value = Math.max(min, Math.min(max, value));
+        label.setText(name + ": " + value);
+        root.addView(label);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(value - min);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                sink.set(p + min);
+                label.setText(name + ": " + (p + min));
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        root.addView(bar);
+    }
+
+    private int choiceIds = 1000;
+
+    private void choice(LinearLayout root, String name, String[] options, int value, final IntSink sink) {
+        TextView label = new TextView(this);
+        label.setTextColor(Color.WHITE);
+        label.setText(name);
+        root.addView(label);
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(options.length > 3 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
+        final int base = choiceIds;
+        choiceIds += 100;
+        for (int i = 0; i < options.length; i++) {
+            RadioButton r = new RadioButton(this);
+            r.setId(base + i);
+            r.setText(options[i]);
+            r.setTextColor(Color.WHITE);
+            group.addView(r);
+        }
+        group.check(base + Math.max(0, Math.min(options.length - 1, value)));
+        group.setOnCheckedChangeListener((g, id) -> sink.set(id - base));
+        root.addView(group);
+    }
+
+    private CheckBox check(LinearLayout root, String text, boolean checked) {
+        CheckBox box = new CheckBox(this);
+        box.setText(text);
+        box.setTextColor(Color.WHITE);
+        box.setChecked(checked);
+        root.addView(box);
+        return box;
+    }
+}

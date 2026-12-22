@@ -1,0 +1,710 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ae8a750..ee9ca5d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -26,6 +26,10 @@ if(MSVC)
+ else()
+ 	add_compile_options(-Wall -Wextra -ffp-contract=off)
+ endif()
++if(ANDROID)
++	# [Android port] char is signed on macOS arm64 and x86, unsigned on Linux/Android arm64.
++	add_compile_options(-fsigned-char)
++endif()
+ 
+ include(cmake/Dependencies.cmake)
+ 
+diff --git a/cmake/Dependencies.cmake b/cmake/Dependencies.cmake
+index 659ce8d..e156e81 100644
+--- a/cmake/Dependencies.cmake
++++ b/cmake/Dependencies.cmake
+@@ -37,6 +37,13 @@ target_include_directories(zlibstatic PUBLIC ${zlib_SOURCE_DIR} ${zlib_BINARY_DI
+ # dice_py.dll). Optional; not used by the retail-compat build.
+ if(NOT BF2142_RETAIL_COMPAT AND NOT CMAKE_CROSSCOMPILING)
+ 	find_package(Python3 3.9 COMPONENTS Development.Embed)
++elseif(ANDROID AND BF2142_PYTHON_ROOT)
++	# [Android port] CPython's official Android build (lib/libpython3.X.so, include/python3.X).
++	file(GLOB BF2142_PYTHON_LIBRARY ${BF2142_PYTHON_ROOT}/lib/libpython3.[0-9]*.so)
++	file(GLOB BF2142_PYTHON_INCLUDE ${BF2142_PYTHON_ROOT}/include/python3.[0-9]*)
++	add_library(Python3::Python SHARED IMPORTED GLOBAL)
++	set_target_properties(Python3::Python PROPERTIES IMPORTED_LOCATION ${BF2142_PYTHON_LIBRARY}
++		INTERFACE_INCLUDE_DIRECTORIES ${BF2142_PYTHON_INCLUDE})
+ endif()
+ 
+ # Speex for in-game voice chat. BF2142.exe links Speex's narrowband codec
+diff --git a/cmake/EmbedFiles.cmake b/cmake/EmbedFiles.cmake
+index cb7e4cd..f32dd5b 100644
+--- a/cmake/EmbedFiles.cmake
++++ b/cmake/EmbedFiles.cmake
+@@ -1,3 +1,4 @@
++cmake_minimum_required(VERSION 3.24) # [Android port] script mode: CMake 3.x policies
+ # cmake -DOUTPUT=<header> -DINPUTS=<file|file|...> -P EmbedFiles.cmake
+ # Writes each file as `static const unsigned char k_<name>[]` (name with
+ # '.' replaced by '_') plus its size.
+diff --git a/cmake/ShaderVariant.cmake b/cmake/ShaderVariant.cmake
+index aba46a7..5327c04 100644
+--- a/cmake/ShaderVariant.cmake
++++ b/cmake/ShaderVariant.cmake
+@@ -1,3 +1,4 @@
++cmake_minimum_required(VERSION 3.24) # [Android port] script mode: CMake 3.x policies
+ # cmake -DSOURCE=<shader> -DEDITS=<file> -DOUTPUT=<variant> -P ShaderVariant.cmake
+ # Writes a variant of a shader with literal text edits, so the enhanced
+ # mode's shaders reuse the retail ones without branching inside them. The
+diff --git a/src/Game/GameWorld.cpp b/src/Game/GameWorld.cpp
+index de168c0..a6834ca 100644
+--- a/src/Game/GameWorld.cpp
++++ b/src/Game/GameWorld.cpp
+@@ -5546,7 +5546,7 @@ int GameWorld::addPlayer(const std::string& name, int team, bool ai)
+ 	player->ai = ai;
+ 	// Every human owns every unlock; only the chosen ones (none until the kit or customise screen
+ 	// picks some) replace the kit's items, while the owned replaceWithoutEquip ones apply anyway.
+-	player->allUnlocked = !ai;
++	player->allUnlocked = !ai && humansOwnAllUnlocks();
+ 	player->unlockChosen = !ai;
+ 	player->created = m_playersMade++;
+ 	if (!ai) {
+@@ -6954,6 +6954,17 @@ void GameWorld::setOwnedUnlocks(int id, std::vector<std::string> containers)
+ 	}
+ }
+ 
++// [OpenBF2142 port] The launcher's "All weapons and unlocks": BF2142_UNLOCKS=0 leaves human players the
++// kits' own items (no stats server ranks them up here); otherwise every human owns every unlock.
++bool humansOwnAllUnlocks()
++{
++	static const bool all = [] {
++		const char* value = std::getenv("BF2142_UNLOCKS");
++		return !value || std::string(value) != "0";
++	}();
++	return all;
++}
++
+ std::vector<std::string> GameWorld::unlocksOf(int id, bool owned) const
+ {
+ 	const Player* player = findPlayer(id);
+@@ -6968,7 +6979,7 @@ void GameWorld::setUnlocks(int id, std::vector<std::string> containers, bool all
+ 			player->allUnlocked = all;
+ 		} else {
+ 			// A human owns everything; a selection (all false) is what applies.
+-			player->allUnlocked = true;
++			player->allUnlocked = humansOwnAllUnlocks();
+ 			player->unlockChosen = !all;
+ 		}
+ 	}
+diff --git a/src/Game/GameWorld.h b/src/Game/GameWorld.h
+index d0ee08d..a80ab52 100644
+--- a/src/Game/GameWorld.h
++++ b/src/Game/GameWorld.h
+@@ -223,6 +223,9 @@ struct ControlPoint {
+ bool canopyClear(const physics::Vec3& from, const physics::Mat3& turn, const std::vector<physics::Vec3>& vertices,
+ 	const std::function<bool(const physics::Vec3&, const physics::Vec3&)>& crosses);
+ 
++// [OpenBF2142 port] Whether human players own every unlock (the launcher's BF2142_UNLOCKS, GameWorld.cpp).
++bool humansOwnAllUnlocks();
++
+ class GameWorld {
+ public:
+ 	GameWorld(world::ObjectTemplateManager& templates, world::ObjectManager& objects, uint32_t seed = 0x759dc150);
+diff --git a/src/Main/AndroidState.cpp b/src/Main/AndroidState.cpp
+new file mode 100644
+index 0000000..f2c7d15
+--- /dev/null
++++ b/src/Main/AndroidState.cpp
+@@ -0,0 +1,27 @@
++// [Android port] The local player's situation for the Android touch controls (android/jni, FpsPad.java).
++// Published by the game loop (publishAndroidState) and read from the Java UI thread through JNI.
++#include "AndroidState.h"
++
++#include <atomic>
++
++namespace {
++std::atomic<int> g_states[8];
++} // namespace
++
++namespace dice::hfe::android {
++
++void publishState(int index, int value)
++{
++	if (index >= 0 && index < 8) {
++		g_states[index].store(value, std::memory_order_relaxed);
++	}
++}
++
++} // namespace dice::hfe::android
++
++extern "C" void bf2142AndroidPlayerStates(int* out, int count)
++{
++	for (int i = 0; i < count && i < 8; ++i) {
++		out[i] = g_states[i].load(std::memory_order_relaxed);
++	}
++}
+diff --git a/src/Main/AndroidState.h b/src/Main/AndroidState.h
+new file mode 100644
+index 0000000..f6117c5
+--- /dev/null
++++ b/src/Main/AndroidState.h
+@@ -0,0 +1,12 @@
++// [Android port] The local player's situation for the Android touch controls (AndroidState.cpp).
++#pragma once
++
++namespace dice::hfe::android {
++
++// Word `index` (0..7) of the published state; the layouts are documented where they are made (main.cpp).
++void publishState(int index, int value);
++
++} // namespace dice::hfe::android
++
++// Read by the JNI glue (android/jni/AndroidMain.cpp).
++extern "C" void bf2142AndroidPlayerStates(int* out, int count);
+diff --git a/src/Main/CMakeLists.txt b/src/Main/CMakeLists.txt
+index 008d332..292c0e0 100644
+--- a/src/Main/CMakeLists.txt
++++ b/src/Main/CMakeLists.txt
+@@ -1,4 +1,14 @@
+-add_executable(bf2142 main.cpp LogFile.cpp GameAudio.cpp HostedGame.cpp RemoteGuns.cpp ServerAdmin.cpp Prediction.cpp Nametags.cpp HudAlerts.cpp HudMenus.cpp HudMenusVehicles.cpp HudMenusKits.cpp HudMenusChat.cpp HudMenusComm.cpp HudCombatArea.cpp HudWorld.cpp MenuBindings.cpp MenuBindingsOffline.cpp MenuSingleplayBots.cpp MenuSignIn.cpp SettingsObjects.cpp EndOfRoundBindings.cpp PlayerCamera.cpp RoundVisuals.cpp)
++set(BF2142_MAIN_SOURCES main.cpp LogFile.cpp GameAudio.cpp HostedGame.cpp RemoteGuns.cpp ServerAdmin.cpp Prediction.cpp Nametags.cpp HudAlerts.cpp HudMenus.cpp HudMenusVehicles.cpp HudMenusKits.cpp HudMenusChat.cpp HudMenusComm.cpp HudCombatArea.cpp HudWorld.cpp MenuBindings.cpp MenuBindingsOffline.cpp MenuSingleplayBots.cpp MenuSignIn.cpp SettingsObjects.cpp EndOfRoundBindings.cpp PlayerCamera.cpp RoundVisuals.cpp)
++if(ANDROID)
++	# [Android port] the game is libmain.so, which SDL's Java activity loads; SDL_main (in
++	# BF2142_ANDROID_SOURCES, the port's glue) calls main.cpp's main, renamed bf2142_main.
++	add_library(bf2142 SHARED ${BF2142_MAIN_SOURCES} AndroidState.cpp ${BF2142_ANDROID_SOURCES})
++	set_target_properties(bf2142 PROPERTIES OUTPUT_NAME main)
++	set_source_files_properties(main.cpp PROPERTIES COMPILE_DEFINITIONS main=bf2142_main)
++	target_link_libraries(bf2142 PRIVATE android log)
++else()
++	add_executable(bf2142 ${BF2142_MAIN_SOURCES})
++endif()
+ target_compile_definitions(bf2142 PRIVATE BF2142_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+ target_link_libraries(bf2142 PRIVATE Console IO World Geometry Terrain Scene GameSound Game Animation Effects Stats Physics Hud Input Net SwfPlayer Voip VoipMenu Movie Platform)
+ if(TARGET Render)
+diff --git a/src/Main/Viewer.cpp b/src/Main/Viewer.cpp
+index a92fab6..47dc7a0 100644
+--- a/src/Main/Viewer.cpp
++++ b/src/Main/Viewer.cpp
+@@ -17,6 +17,7 @@
+ #include <chrono>
+ #include <thread>
+ 
++#include <cstdlib>
+ #include <algorithm>
+ #include <cmath>
+ #include <vector>
+@@ -1065,6 +1066,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+ 				stats.dropFrame(Stats::now()); // nothing drawn: not a frame
+ 				continue;
+ 			}
++			// [Android port] BF2142_RENDER_SCALE (0.3-1): the frame is drawn smaller and scaled up to the
++			// screen, for phone GPUs at phone screen sizes. Not for screenshots, which read the frame.
++			SDL_GPUTexture* screen = swapchain;
++			const Uint32 screenWidth = width, screenHeight = height;
++			{
++				static const float renderScale = [] {
++					const char* value = std::getenv("BF2142_RENDER_SCALE");
++					const float scale = value ? static_cast<float>(std::atof(value)) : 1.0f;
++					return scale > 0.29f && scale < 1.0f ? scale : 1.0f;
++				}();
++				static SDL_GPUTexture* scaled = nullptr;
++				static Uint32 scaledWidth = 0, scaledHeight = 0;
++				if (renderScale < 1.0f && shown.shot.empty()) {
++					const Uint32 w = std::max<Uint32>(64, static_cast<Uint32>(width * renderScale)) & ~1u;
++					const Uint32 h = std::max<Uint32>(64, static_cast<Uint32>(height * renderScale)) & ~1u;
++					if (!scaled || w != scaledWidth || h != scaledHeight) {
++						if (scaled) {
++							SDL_ReleaseGPUTexture(gpu->device(), scaled);
++						}
++						SDL_GPUTextureCreateInfo info {};
++						info.type = SDL_GPU_TEXTURETYPE_2D;
++						info.format = SDL_GetGPUSwapchainTextureFormat(gpu->device(), window);
++						info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
++						info.width = w;
++						info.height = h;
++						info.layer_count_or_depth = 1;
++						info.num_levels = 1;
++						scaled = SDL_CreateGPUTexture(gpu->device(), &info);
++						scaledWidth = w;
++						scaledHeight = h;
++						std::printf("render scale %.2f: %u x %u for a %u x %u screen\n", renderScale, w, h, width, height);
++					}
++					if (scaled) {
++						swapchain = scaled;
++						width = w;
++						height = h;
++					}
++				}
++			}
+ 			gpu->ensureDepth(target, width, height);
+ 			if (options.onCamera) {
+ 				const render::Vec3f forward = camera.forward();
+@@ -1089,6 +1129,18 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+ 				Stats::Scope timed(Stats::Draw);
+ 				level.draw(commands, swapchain, target, camera, sources.lights);
+ 			}
++			if (swapchain != screen) {
++				SDL_GPUBlitInfo blit {};
++				blit.source.texture = swapchain;
++				blit.source.w = width;
++				blit.source.h = height;
++				blit.destination.texture = screen;
++				blit.destination.w = screenWidth;
++				blit.destination.h = screenHeight;
++				blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
++				blit.filter = SDL_GPU_FILTER_LINEAR;
++				SDL_BlitGPUTexture(commands, &blit);
++			}
+ 			{
+ 				Stats::Scope timed(Stats::Submit);
+ 				SDL_SubmitGPUCommandBuffer(commands);
+diff --git a/src/Main/main.cpp b/src/Main/main.cpp
+index 95f94e6..7c166f6 100644
+--- a/src/Main/main.cpp
++++ b/src/Main/main.cpp
+@@ -161,6 +161,11 @@
+ #include <fstream>
+ #include <map>
+ #include <set>
++#include <climits>
++#include <cctype>
++#if defined(__ANDROID__)
++#include "AndroidState.h"
++#endif
+ #include <sstream>
+ #include <string>
+ #include <vector>
+@@ -1701,6 +1706,114 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
+ 	}
+ }
+ 
++#if defined(__ANDROID__)
++// [Android port] The local player's situation for the touch controls (android FpsPad.java), published each
++// HUD update; the words follow the BF2 port's layouts (open-bf2-android, BF2HudManagerUpdate.cpp), which the
++// touch controls were written for:
++// 0 player:  bits 0-2 kind (0 none, 1 dead or spectating, 2 on foot, 3 vehicle seat, 5 ladder); 3 alive;
++//            4 man down; 7 driver seat; 9/10/11 the seat has fire / alt-fire / flare weapons; 15 a weapon in
++//            hand; 16-19 seat; 20-23 seat count; 24-26 vehicle category (0 land, 1 sea, 2 air, 3 helicopter,
++//            4 none).
++// 1 weapon:  bit 0 a weapon; 1 right mouse zooms; 2 zoomed; 3 R would reload; 4 reloading; 6 magazine
++//            weapon; 8-15 rounds in the magazine (255 none); 24-27 the slot in hand.
++// 2 seats:   bits 0-7 seat exists; 8-15 seat taken; 16-31 a counter of HUD updates (the frame rate).
++// 3 context: bits 1-9 an item in slot 1..9; 11 commander; 12 squad leader; 13 in a squad; 14-15 pose
++//            (0 stand, 1 crouch, 2 prone, 3 swim); 16-19 the vehicle's kind (0 tank or walker, 1 APC,
++//            2 gunship or transport, 3 light vehicle, 4 jet, 5 anti-air, 6 boat, 15 none).
++// 4 attitude: 0x80008000 (none). 5 height: INT_MIN (none).
++// 6 control map: 0 infantry, 1 land, 2 air, 3 helicopter, 4 sea. 7 HUD mode + 1 (0: none; 2 deployment
++//            screen, 16 commander screen, 10 the big map or the scoreboard).
++void publishAndroidState(const host::HudWorld& world, const game::GameWorld& round, const world::Object* vehicle,
++	const std::vector<game::GameWorld::SeatLayout>& seats, bool scoreboard, bool commanderScreen)
++{
++	namespace android = dice::hfe::android;
++	static unsigned frames = 0;
++	++frames;
++	game::GameWorld::PlayerInfo me;
++	const bool known = world.localPlayer() >= 0 && world.playerInfo(world.localPlayer(), me);
++	unsigned player = 0, weapon = 0, seatWord = (frames & 0xffff) << 16, context = 15u << 16;
++	int controlMap = 0, hudMode = 0;
++	if (known) {
++		const bool onFoot = me.alive && !vehicle;
++		unsigned kind = !me.alive || me.spectator ? 1 : vehicle ? 3 : me.ladder ? 5 : 2;
++		player |= kind;
++		if (me.alive) player |= 1u << 3;
++		if (me.manDown) player |= 1u << 4;
++		unsigned category = 4;
++		if (vehicle) {
++			const world::ObjectTemplate* t = vehicle->objectTemplate();
++			std::string cat, name = t ? t->name() : std::string();
++			if (t) {
++				const auto it = t->settings().find("vehicleCategory");
++				if (it != t->settings().end()) cat = it->second;
++			}
++			for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++			category = cat == "VCSea" ? 1 : cat == "VCAir" ? 2 : cat == "VCHelicopter" ? 3 : 0;
++			controlMap = cat == "VCSea" ? 4 : cat == "VCAir" ? 2 : cat == "VCHelicopter" ? 3 : 1;
++			unsigned vkind = category == 1 ? 6 : category == 2 ? 4 : category == 3 ? 2
++				: name.find("apc") != std::string::npos ? 1
++				: name.find("_aa") != std::string::npos || name.find("aa_") != std::string::npos ? 5
++				: name.find("fav") != std::string::npos || name.find("jeep") != std::string::npos
++					|| name.find("bike") != std::string::npos || name.find("car") != std::string::npos ? 3
++				: 0;
++			context = (context & ~(15u << 16)) | (vkind << 16);
++			if (me.seat == 0 || me.driving) player |= 1u << 7;
++			if (world.seatGroupWeapon(0).weapon) player |= 1u << 9;
++			if (world.seatGroupWeapon(1).weapon) player |= 1u << 10;
++			if (world.seatGroupWeapon(2).weapon) player |= 1u << 11;
++			player |= static_cast<unsigned>(std::clamp(me.seat, 0, 15)) << 16;
++			player |= static_cast<unsigned>(std::min<size_t>(seats.size(), 15)) << 20;
++			const std::vector<int> occupants = world.vehicleOccupants(vehicle->id());
++			for (size_t i = 0; i < seats.size() && i < 8; ++i) {
++				seatWord |= 1u << i;
++				if (i < occupants.size() && occupants[i] >= 0) seatWord |= 1u << (8 + i);
++			}
++		}
++		player |= category << 24;
++		if (onFoot) {
++			const host::HudWorld::Weapon held = world.heldWeapon();
++			if (held.weapon) {
++				player |= 1u << 15;
++				weapon |= 1;
++				if (me.zoomLevel > 0) weapon |= 1u << 2;
++				const int rounds = held.gun ? held.gun->roundsInMag() : held.rounds;
++				if (rounds >= 0) {
++					weapon |= 1u << 6;
++					weapon |= 1u << 1; // guns zoom with the right mouse button
++					if (held.gun && rounds < held.gun->settings().magSize && held.gun->magsLeft() != 0) weapon |= 1u << 3;
++				}
++				if (held.gun && held.gun->reloading()) weapon |= 1u << 4;
++				weapon |= static_cast<unsigned>(std::clamp(rounds < 0 ? 255 : rounds, 0, 255)) << 8;
++			} else {
++				weapon |= 255u << 8;
++			}
++			weapon |= static_cast<unsigned>(std::clamp(me.inHandSlot, 0, 15)) << 24;
++		} else {
++			weapon |= 255u << 8;
++		}
++		for (const auto& item : me.carried) {
++			if (item.first >= 1 && item.first <= 9) context |= 1u << item.first;
++		}
++		if (me.commander) context |= 1u << 11;
++		if (me.squadLeader) context |= 1u << 12;
++		if (me.squad > 0) context |= 1u << 13;
++		context |= (static_cast<unsigned>(me.pose) & 3u) << 14;
++		hudMode = commanderScreen ? 16
++			: (!me.alive || me.manDown) && dice::main::deploymentScreenShown(me.alive, g_deploymentOpen, g_spawnScreenHidden) ? 2
++			: g_bigMap || scoreboard ? 10
++			: 0;
++	}
++	android::publishState(0, static_cast<int>(player));
++	android::publishState(1, static_cast<int>(weapon));
++	android::publishState(2, static_cast<int>(seatWord));
++	android::publishState(3, static_cast<int>(context));
++	android::publishState(4, static_cast<int>(0x80008000u));
++	android::publishState(5, INT_MIN);
++	android::publishState(6, controlMap);
++	android::publishState(7, hudMode);
++}
++#endif
++
+ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorld& round, const game::GameLogic& logic,
+ 	bool scoreboard, bool commanderScreen, std::optional<float> viewHeading, uint32_t insideTitan,
+ 	const nametags::Nametags::View* rangeView)
+@@ -1727,6 +1840,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
+ 		g_playerControlMap =
+ 			input::ControlMaps::playerMapFor(inVehicle, t && category != t->settings().end() ? category->second : std::string());
+ 	}
++#if defined(__ANDROID__)
++	publishAndroidState(world, round, playerVehicle, playerSeats, scoreboard, commanderScreen);
++#endif
+ 	// The in-game HUD stays up while dead (the spawn screen is part of it);
+ 	// the soldier's own items have their own show variables.
+ 	const bool connected = world.localPlayer() >= 0;
+@@ -5174,7 +5290,25 @@ int runGame(Options& options, Session& session)
+ 		// v_arg1 is "host" on the server (a local game hosts) and "client"
+ 		// otherwise; spawners and control points only exist on the host
+ 		// (on a server's game they come as its ghosts).
+-		run((levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(options.mapSize) +
++		// [OpenBF2142 port] Bot games at every size: the retail levels ship their singleplayer and co-op
++		// layers at 16 players only (the bots' navigation covers that area), and the launcher lists 32 and
++		// 64 too (their Info/<level>.desc); such a game plays the largest smaller bot layer, with more bots.
++		int layerSize = options.mapSize;
++		if (options.gameMode == "gpm_sp" || options.gameMode == "gpm_coop") {
++			const auto layer = [&](int size) {
++				return levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(size) + "/GamePlayObjects.con";
++			};
++			if (!files.exists(layer(layerSize))) {
++				for (const int size : {64, 48, 32, 16}) {
++					if (size < layerSize && files.exists(layer(size))) {
++						std::printf("[level] %s %d plays the %d-player bot layer\n", options.gameMode.c_str(), options.mapSize, size);
++						layerSize = size;
++						break;
++					}
++				}
++			}
++		}
++		run((levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(layerSize) +
+ 				"/GamePlayObjects.con").c_str(),
+ 			{session.client ? "client" : "host"});
+ 		if (!options.dedicated) {
+@@ -5207,7 +5341,7 @@ int runGame(Options& options, Session& session)
+ 			}
+ 			run("AI/AIDefaultStrategies.ai");
+ 			run("AI/AIDefaultStrategiesAdd.ai");
+-			const std::string areas = levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(options.mapSize) +
++			const std::string areas = levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(layerSize) +
+ 				"/ai/StrategicAreas.ai";
+ 			if (files.exists(areas)) {
+ 				run(areas.c_str());
+diff --git a/src/Python/ScriptHost.cpp b/src/Python/ScriptHost.cpp
+index ca3880b..f07934d 100644
+--- a/src/Python/ScriptHost.cpp
++++ b/src/Python/ScriptHost.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "EmbeddedScripts.h"
+ 
++#include <cstdlib>
+ #include <algorithm>
+ #include <cmath>
+ #include <map>
+@@ -681,6 +682,10 @@ ScriptHost::ScriptHost(game::ScriptGame& game, std::vector<std::string> paths, L
+ 		PyImport_AppendInittab("host", initHost);
+ 		PyConfig config;
+ 		PyConfig_InitIsolatedConfig(&config);
++		// [Android port] where the standard library is: the app unpacks it into its own files.
++		if (const char* home = std::getenv("BF2142_PYTHON_HOME")) {
++			PyConfig_SetBytesString(&config, &config.home, home);
++		}
+ 		const PyStatus status = Py_InitializeFromConfig(&config);
+ 		PyConfig_Clear(&config);
+ 		if (PyStatus_Exception(status)) {
+diff --git a/src/Python/embed.cmake b/src/Python/embed.cmake
+index 8806cd8..bd8c4de 100644
+--- a/src/Python/embed.cmake
++++ b/src/Python/embed.cmake
+@@ -1,3 +1,4 @@
++cmake_minimum_required(VERSION 3.24) # [Android port] script mode: CMake 3.x policies
+ # Writes the Python sources the host runs into a header as raw strings.
+ # -DOUT=<header> -DPY2COMPAT=<py2compat.py> -DHOSTOBJECTS=<hostobjects.py>
+ file(READ "${PY2COMPAT}" compat)
+diff --git a/src/Render/BcDecode.h b/src/Render/BcDecode.h
+new file mode 100644
+index 0000000..c4eaa1b
+--- /dev/null
++++ b/src/Render/BcDecode.h
+@@ -0,0 +1,113 @@
++// [Android port] CPU decoding of BC1/BC2/BC3 (DXT1/3/5) to RGBA8 for GPUs that cannot sample them
++// (phones: Mali and Adreno have no BC formats on Vulkan). GpuContext::createTexture uses it when
++// SDL_GPUTextureSupportsFormat says no. Not part of the original game.
++#pragma once
++
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++namespace dice::hfe::render::bc {
++
++inline void color565(uint16_t c, uint8_t out[4])
++{
++	const uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
++	out[0] = static_cast<uint8_t>((r * 527 + 23) >> 6);
++	out[1] = static_cast<uint8_t>((g * 259 + 33) >> 6);
++	out[2] = static_cast<uint8_t>((b * 527 + 23) >> 6);
++	out[3] = 255;
++}
++
++// One 4x4 block's colours. `dxt1` allows the 3-colour + transparent mode; BC2/BC3 always use 4 colours.
++inline void colorBlock(const uint8_t* block, bool dxt1, uint8_t rgba[16][4])
++{
++	const uint16_t c0 = static_cast<uint16_t>(block[0] | block[1] << 8);
++	const uint16_t c1 = static_cast<uint16_t>(block[2] | block[3] << 8);
++	uint8_t palette[4][4];
++	color565(c0, palette[0]);
++	color565(c1, palette[1]);
++	if (c0 > c1 || !dxt1) {
++		for (int i = 0; i < 3; ++i) {
++			palette[2][i] = static_cast<uint8_t>((2 * palette[0][i] + palette[1][i] + 1) / 3);
++			palette[3][i] = static_cast<uint8_t>((palette[0][i] + 2 * palette[1][i] + 1) / 3);
++		}
++		palette[2][3] = palette[3][3] = 255;
++	} else {
++		for (int i = 0; i < 3; ++i) {
++			palette[2][i] = static_cast<uint8_t>((palette[0][i] + palette[1][i]) / 2);
++			palette[3][i] = 0;
++		}
++		palette[2][3] = 255;
++		palette[3][3] = 0;
++	}
++	const uint32_t bits = static_cast<uint32_t>(block[4]) | static_cast<uint32_t>(block[5]) << 8 |
++		static_cast<uint32_t>(block[6]) << 16 | static_cast<uint32_t>(block[7]) << 24;
++	for (int i = 0; i < 16; ++i) {
++		std::memcpy(rgba[i], palette[(bits >> (2 * i)) & 3], 4);
++	}
++}
++
++// format: 1 = BC1, 2 = BC2, 3 = BC3. Returns width * height * 4 bytes.
++inline std::vector<uint8_t> decode(int format, const uint8_t* data, size_t size, uint32_t width, uint32_t height)
++{
++	std::vector<uint8_t> out(static_cast<size_t>(width) * height * 4);
++	const uint32_t bw = (width + 3) / 4, bh = (height + 3) / 4;
++	const size_t blockBytes = format == 1 ? 8 : 16;
++	if (size < static_cast<size_t>(bw) * bh * blockBytes) {
++		return out;
++	}
++	uint8_t texels[16][4];
++	for (uint32_t by = 0; by < bh; ++by) {
++		for (uint32_t bx = 0; bx < bw; ++bx) {
++			const uint8_t* block = data + (static_cast<size_t>(by) * bw + bx) * blockBytes;
++			if (format == 1) {
++				colorBlock(block, true, texels);
++			} else {
++				colorBlock(block + 8, false, texels);
++				if (format == 2) {
++					for (int i = 0; i < 16; ++i) {
++						const uint8_t nibble = (block[i / 2] >> ((i & 1) * 4)) & 15;
++						texels[i][3] = static_cast<uint8_t>(nibble * 17);
++					}
++				} else {
++					const uint8_t a0 = block[0], a1 = block[1];
++					uint8_t alpha[8] = {a0, a1};
++					if (a0 > a1) {
++						for (int i = 1; i < 7; ++i) {
++							alpha[i + 1] = static_cast<uint8_t>(((7 - i) * a0 + i * a1 + 3) / 7);
++						}
++					} else {
++						for (int i = 1; i < 5; ++i) {
++							alpha[i + 1] = static_cast<uint8_t>(((5 - i) * a0 + i * a1 + 2) / 5);
++						}
++						alpha[6] = 0;
++						alpha[7] = 255;
++					}
++					uint64_t bits = 0;
++					for (int i = 0; i < 6; ++i) {
++						bits |= static_cast<uint64_t>(block[2 + i]) << (8 * i);
++					}
++					for (int i = 0; i < 16; ++i) {
++						texels[i][3] = alpha[(bits >> (3 * i)) & 7];
++					}
++				}
++			}
++			for (uint32_t y = 0; y < 4; ++y) {
++				const uint32_t py = by * 4 + y;
++				if (py >= height) {
++					break;
++				}
++				for (uint32_t x = 0; x < 4; ++x) {
++					const uint32_t px = bx * 4 + x;
++					if (px >= width) {
++						break;
++					}
++					std::memcpy(&out[(static_cast<size_t>(py) * width + px) * 4], texels[y * 4 + x], 4);
++				}
++			}
++		}
++	}
++	return out;
++}
++
++} // namespace dice::hfe::render::bc
+diff --git a/src/Render/GpuContext.cpp b/src/Render/GpuContext.cpp
+index b3d226d..da0f64d 100644
+--- a/src/Render/GpuContext.cpp
++++ b/src/Render/GpuContext.cpp
+@@ -1,4 +1,5 @@
+ #include "GpuContext.h"
++#include "BcDecode.h"
+ #include "FrameStats.h"
+ #include "HudBlend.h"
+ 
+@@ -6,6 +7,7 @@
+ 
+ #include <algorithm>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace dice::hfe::render {
+@@ -64,7 +66,31 @@ SDL_GPUSampleCount sampleCountOf(uint32_t samples)
+ std::unique_ptr<GpuContext> GpuContext::create(SDL_Window* window, std::string& error)
+ {
+ 	std::unique_ptr<GpuContext> context(new GpuContext);
+-	context->m_device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, nullptr);
++	// [Android port] SDL requires clip distances, depth clamping and first-instance indirect draws by
++	// default; the renderer uses none of them and phone GPUs (Mali on Vulkan 1.1) lack some, so they are
++	// not asked for. Anisotropic filtering is asked for, and dropped if the device refuses.
++	for (int attempt = 0; attempt < 2 && !context->m_device; ++attempt) {
++		const SDL_PropertiesID props = SDL_CreateProperties();
++		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
++		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
++		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
++		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
++		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
++		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
++		if (attempt == 1) {
++			SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
++		}
++		context->m_device = SDL_CreateGPUDeviceWithProperties(props);
++		SDL_DestroyProperties(props);
++		if (!context->m_device) {
++			std::printf("gpu: no device%s: %s\n", attempt == 0 ? " with anisotropic filtering" : "", SDL_GetError());
++		}
++	}
++	if (context->m_device) {
++		std::printf("gpu: driver %s, BC textures %s\n", SDL_GetGPUDeviceDriver(context->m_device),
++			SDL_GPUTextureSupportsFormat(context->m_device, SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM, SDL_GPU_TEXTURETYPE_2D,
++				SDL_GPU_TEXTUREUSAGE_SAMPLER) ? "supported" : "decoded on the CPU");
++	}
+ 	if (!context->m_device) {
+ 		error = std::string("SDL_CreateGPUDevice: ") + SDL_GetError();
+ 		return nullptr;
+@@ -936,7 +962,13 @@ SDL_GPUTexture* GpuContext::createTexture(const texture::DdsTexture& texture, bo
+ 	info.height = texture.height;
+ 	info.layer_count_or_depth = texture.cube ? 6 : texture.depth;
+ 	info.num_levels = texture.levelCount();
+-	if (!SDL_GPUTextureSupportsFormat(m_device, info.format, info.type, info.usage)) {
++	// BF2142_DECODE_BC=1 takes the phone's path on a PC (tests).
++	static const bool forceDecode = std::getenv("BF2142_DECODE_BC") != nullptr;
++	if ((forceDecode && texture.format != texture::TextureFormat::RGBA8) ||
++		!SDL_GPUTextureSupportsFormat(m_device, info.format, info.type, info.usage)) {
++		if (texture.format != texture::TextureFormat::RGBA8) {
++			return createTexture(decodeBlocks(texture), cube); // [Android port] no BC formats on this GPU
++		}
+ 		return nullptr;
+ 	}
+ 	SDL_GPUTexture* gpuTexture = SDL_CreateGPUTexture(m_device, &info);
+@@ -984,6 +1016,49 @@ SDL_GPUTexture* GpuContext::createTexture(const texture::DdsTexture& texture, bo
+ 	return gpuTexture;
+ }
+ 
++// [Android port] BC1/2/3 to RGBA8 on the CPU. Big 2D textures (256 x 256 and up) first lose
++// BF2142_TEXTURE_SKIP more top mip levels (the launcher's graphics setting: RGBA8 takes 4-8 times the
++// memory of the BC data, which a phone's memory cannot hold for a whole level at full size).
++texture::DdsTexture GpuContext::decodeBlocks(const texture::DdsTexture& source)
++{
++	static const int extraSkip = [] {
++		const char* value = std::getenv("BF2142_TEXTURE_SKIP");
++		return value ? std::max(0, std::min(4, std::atoi(value))) : 0;
++	}();
++	texture::DdsTexture out;
++	out.format = texture::TextureFormat::RGBA8;
++	out.cube = source.cube;
++	out.depth = source.depth;
++	size_t first = 0;
++	if (!source.cube && source.depth <= 1 && static_cast<uint64_t>(source.width) * source.height >= 256u * 256u) {
++		const auto& levels = source.faces[0];
++		while (static_cast<int>(first) < extraSkip && first + 1 < levels.size() && levels[first + 1].width >= 64 &&
++			   levels[first + 1].height >= 64) {
++			++first;
++		}
++	}
++	const int kind = source.format == texture::TextureFormat::BC1 ? 1 : source.format == texture::TextureFormat::BC2 ? 2 : 3;
++	out.width = source.faces[0].size() > first ? source.faces[0][first].width : source.width;
++	out.height = source.faces[0].size() > first ? source.faces[0][first].height : source.height;
++	out.faces.resize(source.faces.size());
++	for (size_t face = 0; face < source.faces.size(); ++face) {
++		for (size_t level = first; level < source.faces[face].size(); ++level) {
++			const texture::TextureLevel& in = source.faces[face][level];
++			texture::TextureLevel decoded {in.width, in.height, {}, in.depth};
++			const size_t slice = texture::levelSize(source.format, in.width, in.height);
++			for (uint32_t z = 0; z < std::max(1u, in.depth); ++z) {
++				if (slice * (z + 1) > in.data.size()) {
++					break;
++				}
++				const std::vector<uint8_t> rgba = bc::decode(kind, in.data.data() + slice * z, slice, in.width, in.height);
++				decoded.data.insert(decoded.data.end(), rgba.begin(), rgba.end());
++			}
++			out.faces[face].push_back(std::move(decoded));
++		}
++	}
++	return out;
++}
++
+ SDL_GPUTexture* GpuContext::createRgbaTexture(uint32_t width, uint32_t height, const void* pixels)
+ {
+ 	texture::DdsTexture texture;
+diff --git a/src/Render/GpuContext.h b/src/Render/GpuContext.h
+index 15b9c80..fededb7 100644
+--- a/src/Render/GpuContext.h
++++ b/src/Render/GpuContext.h
+@@ -518,6 +518,8 @@ public:
+ 	void releaseDynamicBuffer(SDL_GPUBuffer*& buffer);
+ 	// A 2D texture, or with `cube` a cube map (null if the file is the other kind).
+ 	SDL_GPUTexture* createTexture(const texture::DdsTexture& texture, bool cube = false);
++	// [Android port] BC1/2/3 decoded to RGBA8 for GPUs without BC formats (GpuContext.cpp).
++	static texture::DdsTexture decodeBlocks(const texture::DdsTexture& source);
+ 	SDL_GPUTexture* createRgbaTexture(uint32_t width, uint32_t height, const void* pixels);
+ 	void flushUploads();
+ 

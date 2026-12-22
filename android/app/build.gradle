@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.sami16kazah.openbf2142'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.sami16kazah.openbf2142'
+        minSdk 28
+        targetSdk 34
+        // tools/build_apk.sh: minutes since 2026 (each build installs over the last) and "date commit"
+        versionCode((project.findProperty('buildCode') ?: '1') as int)
+        versionName(project.findProperty('buildName') ?: 'dev')
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    sourceSets {
+        main {
+            // SDL3's Java glue (org.libsdl.app), unpacked from the pinned SDL3 source by tools/build_android_deps.sh
+            java.srcDirs += ['../../out/android/src/SDL3-3.4.20/android-project/app/src/main/java']
+            // libSDL3, libopenal, libpython3.14, libmain (the game), libbf2142import: staged by tools/build_apk.sh
+            jniLibs.srcDirs = ['../../out/android/jniLibs']
+            // the engine's console tables and the Python standard library: staged by tools/build_apk.sh
+            assets.srcDirs = ['../../out/android/assets']
+        }
+    }
+
+    packagingOptions {
+        // extracted to nativeLibraryDir: the engine dlopen()s libopenal.so by name
+        jniLibs { useLegacyPackaging true }
+    }
+
+    androidResources {
+        noCompress 'zip'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

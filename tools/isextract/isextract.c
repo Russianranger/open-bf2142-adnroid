@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 // ---- logging / progress -------------------------------------------------------------------------
 
@@ -60,6 +61,7 @@ typedef struct {
 	char name[260];
 	uint64_t offset;
 	uint64_t size;
+	char path[512]; // the entry's own file (the base game's cabinets); empty: inside the archive's exe
 } SfxEntry;
 
 typedef struct {
@@ -68,10 +70,10 @@ typedef struct {
 	int count;
 } SfxArchive;
 
-static uint64_t pe_image_end(FILE* f)
+static uint64_t pe_image_end(int fd)
 {
 	unsigned char d[4096];
-	if (fseeko(f, 0, SEEK_SET) != 0 || fread(d, 1, sizeof d, f) != sizeof d)
+	if (pread(fd, d, sizeof d, 0) != (ssize_t)sizeof d)
 		return 0;
 	if (d[0] != 'M' || d[1] != 'Z')
 		return 0;
@@ -98,16 +100,18 @@ static int sfx_open(SfxArchive* a, const char* path)
 {
 	memset(a, 0, sizeof *a);
 	snprintf(a->path, sizeof a->path, "%s", path);
-	FILE* f = fopen(path, "rb");
-	if (!f)
+	int fd = rtp_open_read(path);
+	if (fd < 0)
 		return 0;
-	uint64_t off = pe_image_end(f);
-	fseeko(f, 0, SEEK_END);
-	uint64_t total = (uint64_t)ftello(f);
+	uint64_t off = pe_image_end(fd);
+	struct stat sb;
+	uint64_t total = fstat(fd, &sb) == 0 ? (uint64_t)sb.st_size : 0;
 	while (off && off < total && a->count < 64) {
 		char head[1024];
-		fseeko(f, (off_t)off, SEEK_SET);
-		size_t n = fread(head, 1, sizeof head, f);
+		ssize_t got = pread(fd, head, sizeof head, (off_t)off);
+		if (got <= 0)
+			break;
+		size_t n = (size_t)got;
 		// name, path, version, decimal size: four strings
 		const char* fields[4];
 		size_t pos = 0;
@@ -131,7 +135,7 @@ static int sfx_open(SfxArchive* a, const char* path)
 		e->size = size;
 		off += pos + size;
 	}
-	fclose(f);
+	close(fd);
 	return a->count > 0;
 }
 
@@ -143,9 +147,10 @@ static const SfxEntry* sfx_find(const SfxArchive* a, const char* name)
 	return NULL;
 }
 
-// unshield I/O callbacks reading the cabinet files out of the exe
+// unshield I/O callbacks reading the cabinet files out of the exe (or from their own files: the base game's)
 typedef struct {
-	FILE* f;
+	FILE* f;   // a plain file (raw)
+	int fd;    // an archive entry: read with pread at base + pos
 	uint64_t base;
 	uint64_t size;
 	uint64_t pos;
@@ -172,12 +177,13 @@ static void* sfx_fopen(const char* filename, const char* modes, void* user)
 			return NULL;
 		SfxFile* h = calloc(1, sizeof *h);
 		h->f = f;
+		h->fd = -1;
 		h->raw = 1;
 		return h;
 	}
 	SfxFile* h = calloc(1, sizeof *h);
-	h->f = fopen(a->path, "rb");
-	if (!h->f) {
+	h->fd = rtp_open_read(e->path[0] ? e->path : a->path);
+	if (h->fd < 0) {
 		free(h);
 		return NULL;
 	}
@@ -219,9 +225,13 @@ static size_t sfx_fread(void* ptr, size_t size, size_t n, void* file, void* user
 	uint64_t want = (uint64_t)size * n;
 	if (want > h->size - h->pos)
 		want = h->size - h->pos;
-	if (fseeko(h->f, (off_t)(h->base + h->pos), SEEK_SET) != 0)
-		return 0;
-	size_t got = fread(ptr, 1, (size_t)want, h->f);
+	size_t got = 0;
+	while (got < want) {
+		ssize_t r = pread(h->fd, (char*)ptr + got, (size_t)(want - got), (off_t)(h->base + h->pos + got));
+		if (r <= 0)
+			break;
+		got += (size_t)r;
+	}
 	h->pos += got;
 	return got / size;
 }
@@ -237,7 +247,10 @@ static int sfx_fclose(void* file, void* user)
 {
 	SfxFile* h = file;
 	(void)user;
-	fclose(h->f);
+	if (h->raw)
+		fclose(h->f);
+	else
+		close(h->fd);
 	free(h);
 	return 0;
 }
@@ -480,10 +493,39 @@ static int extract_cab(Unshield* u, const char* label, const char* outRoot, cons
 // ---- finding the installer parts ----------------------------------------------------------------
 
 typedef struct {
-	char baseHdr[4096];   // Setup/data1.hdr
+	SfxArchive base;      // data1.hdr, data1.cab, data2.cab (Setup/)
 	char updateExe[4096]; // BF2142_Update_1.50.exe
 	char patchExe[4096];  // BF2142_Patch_1.51.exe
 } Parts;
+
+static uint64_t file_size(const char* path)
+{
+	int fd = rtp_open_read(path);
+	if (fd < 0)
+		return 0;
+	struct stat sb;
+	uint64_t size = fstat(fd, &sb) == 0 ? (uint64_t)sb.st_size : 0;
+	close(fd);
+	return size;
+}
+
+// Sorts the files the player chose: the base game's cabinets (by name) and the two patch exes.
+static void classify(const char* name, const char* path, Parts* parts)
+{
+	if (strcasecmp(name, "data1.hdr") == 0 || strcasecmp(name, "data1.cab") == 0 || strcasecmp(name, "data2.cab") == 0) {
+		if (parts->base.count < 3 && !sfx_find(&parts->base, name)) {
+			SfxEntry* e = &parts->base.entries[parts->base.count++];
+			snprintf(e->name, sizeof e->name, "%s", name);
+			snprintf(e->path, sizeof e->path, "%s", path);
+			e->offset = 0;
+			e->size = file_size(path);
+		}
+	} else if (contains_ci(name, "1.51") && contains_ci(name, ".exe") && contains_ci(name, "patch")) {
+		snprintf(parts->patchExe, sizeof parts->patchExe, "%s", path);
+	} else if (contains_ci(name, "1.50") && contains_ci(name, ".exe") && contains_ci(name, "update")) {
+		snprintf(parts->updateExe, sizeof parts->updateExe, "%s", path);
+	}
+}
 
 static void find_parts(const char* dir, int depth, Parts* parts)
 {
@@ -501,34 +543,45 @@ static void find_parts(const char* dir, int depth, Parts* parts)
 		struct stat sb;
 		if (stat(path, &sb) != 0)
 			continue;
-		if (S_ISDIR(sb.st_mode)) {
+		if (S_ISDIR(sb.st_mode))
 			find_parts(path, depth + 1, parts);
-		} else if (strcasecmp(de->d_name, "data1.hdr") == 0 && !parts->baseHdr[0]) {
-			// the base game's set has a data2.cab of several GB beside it
-			char cab2[4096];
-			snprintf(cab2, sizeof cab2, "%s/data2.cab", dir);
-			struct stat cb;
-			if (stat(cab2, &cb) == 0 && cb.st_size > 1000000000LL)
-				snprintf(parts->baseHdr, sizeof parts->baseHdr, "%s", path);
-		} else if (contains_ci(de->d_name, "1.51") && contains_ci(de->d_name, ".exe") && contains_ci(de->d_name, "patch")) {
-			snprintf(parts->patchExe, sizeof parts->patchExe, "%s", path);
-		} else if (contains_ci(de->d_name, "1.50") && contains_ci(de->d_name, ".exe") && contains_ci(de->d_name, "update")) {
-			snprintf(parts->updateExe, sizeof parts->updateExe, "%s", path);
-		}
+		else
+			classify(de->d_name, path, parts);
 	}
 	closedir(d);
 }
 
+static int import_parts(Parts* parts, const char* outRoot, const IsxOptions* opt);
+
 int isx_import(const char* source, const char* outRoot, const IsxOptions* opt)
 {
-	Parts parts;
-	memset(&parts, 0, sizeof parts);
-	find_parts(source, 0, &parts);
-	if (!parts.baseHdr[0]) {
-		logf_("no Battlefield 2142 installer found under %s (looked for Setup/data1.hdr with data2.cab)", source);
+	Parts* parts = calloc(1, sizeof *parts);
+	find_parts(source, 0, parts);
+	int r = import_parts(parts, outRoot, opt);
+	free(parts);
+	return r;
+}
+
+int isx_import_files(const char* const* names, const char* const* paths, int count, const char* outRoot, const IsxOptions* opt)
+{
+	Parts* parts = calloc(1, sizeof *parts);
+	for (int i = 0; i < count; i++)
+		classify(names[i], paths[i], parts);
+	int r = import_parts(parts, outRoot, opt);
+	free(parts);
+	return r;
+}
+
+static int import_parts(Parts* parts_, const char* outRoot, const IsxOptions* opt)
+{
+	Parts parts = *parts_;
+	const SfxEntry* hdr = sfx_find(&parts.base, "data1.hdr");
+	const SfxEntry* cab2 = sfx_find(&parts.base, "data2.cab");
+	if (!hdr || !cab2 || !sfx_find(&parts.base, "data1.cab") || cab2->size < 1000000000ULL) {
+		logf_("no Battlefield 2142 installer found (Setup/data1.hdr, data1.cab and data2.cab of several GB)");
 		return ISX_NO_INSTALLER;
 	}
-	logf_("base game: %s", parts.baseHdr);
+	logf_("base game: %s", hdr->path);
 	logf_("update 1.50: %s", parts.updateExe[0] ? parts.updateExe : "(not found)");
 	logf_("patch 1.51: %s", parts.patchExe[0] ? parts.patchExe : "(not found)");
 	if (!opt->list && mkdir_p(outRoot) != 0) {
@@ -536,9 +589,9 @@ int isx_import(const char* source, const char* outRoot, const IsxOptions* opt)
 		return ISX_WRITE_FAILED;
 	}
 	Stats st = {0};
-	Unshield* u = unshield_open(parts.baseHdr);
+	Unshield* u = unshield_open2("data1.hdr", &kSfxIo, &parts_->base);
 	if (!u) {
-		logf_("cannot read %s", parts.baseHdr);
+		logf_("cannot read %s", hdr->path);
 		return ISX_BAD_CABINET;
 	}
 	extract_cab(u, "base", outRoot, opt, &st);
@@ -624,6 +677,7 @@ static void progress(void* user, const char* label, int done, int total, const c
 int main(int argc, char** argv)
 {
 	IsxOptions opt = {0};
+	int viaFd = 0;
 	const char* src = NULL;
 	const char* out = NULL;
 	for (int i = 1; i < argc; i++) {
@@ -633,10 +687,39 @@ int main(int argc, char** argv)
 			opt.list = 2;
 		else if (strcmp(argv[i], "--movies") == 0)
 			opt.movies = 1;
+		else if (strcmp(argv[i], "--via-fd") == 0)
+			viaFd = 1;
 		else if (!src)
 			src = argv[i];
 		else
 			out = argv[i];
+	}
+	if (viaFd && src && out) {
+		// the Android path: the installer's files as open descriptors ("fd:N")
+		Parts* parts = calloc(1, sizeof *parts);
+		find_parts(src, 0, parts);
+		const char* names[5];
+		char paths[5][32];
+		const char* pathList[5];
+		int n = 0;
+		for (int i = 0; i < parts->base.count && n < 5; i++, n++) {
+			names[n] = parts->base.entries[i].name;
+			snprintf(paths[n], sizeof paths[n], "fd:%d", open(parts->base.entries[i].path, O_RDONLY));
+		}
+		if (parts->updateExe[0]) {
+			names[n] = "BF2142_Update_1.50.exe";
+			snprintf(paths[n++], sizeof paths[0], "fd:%d", open(parts->updateExe, O_RDONLY));
+		}
+		if (parts->patchExe[0]) {
+			names[n] = "BF2142_Patch_1.51.exe";
+			snprintf(paths[n++], sizeof paths[0], "fd:%d", open(parts->patchExe, O_RDONLY));
+		}
+		for (int i = 0; i < n; i++)
+			pathList[i] = paths[i];
+		opt.progress = progress;
+		int r = isx_import_files(names, pathList, n, out, &opt);
+		free(parts);
+		return r == ISX_OK ? 0 : 1;
 	}
 	if (!src || (!out && !opt.list)) {
 		fprintf(stderr, "usage: %s [--list|--list-files] [--movies] <installer folder> <game folder>\n", argv[0]);

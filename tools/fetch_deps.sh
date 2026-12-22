@@ -19,5 +19,14 @@ fetch SPIRV-Cross-vulkan-sdk-1.4.335.0.tar.gz \
 fetch unshield-6f14d7a.tar.gz https://github.com/twogood/unshield/archive/6f14d7a.tar.gz \
     e6a648670ed6be7e421abc9aa00f0c9736e5112175d45a01924d58ea84c2da08
 if [ "${1:-}" = android ]; then
-    : # Android-only sources are added by tools/build_android_deps.sh
+    # shader compiler for the build host (the Android build embeds SPIR-V like the PC build)
+    fetch glslang-16.2.0.tar.gz https://github.com/KhronosGroup/glslang/archive/refs/tags/16.2.0.tar.gz \
+        01985335785c97906a91afe3cb5ee015997696181ec6c125bab5555602ba08e2
+    # sound (the game's OpenAL device) for Android: AAudio / OpenSL ES backends
+    fetch openal-soft-1.24.3.tar.gz https://github.com/kcat/openal-soft/archive/refs/tags/1.24.3.tar.gz \
+        7e1fecdeb45e7f78722b776c5cf30bd33934b961d7fd2a11e0494e064cc631ce
+    # CPython's official Android build (libpython, its standard library, OpenSSL)
+    fetch python-3.14.2-aarch64-linux-android.tar.gz \
+        https://www.python.org/ftp/python/3.14.2/python-3.14.2-aarch64-linux-android.tar.gz \
+        d842ed92a662e41f8008ad2ec6b0cb36e5872c64f073f5abfce7f8279a1c761c
 fi

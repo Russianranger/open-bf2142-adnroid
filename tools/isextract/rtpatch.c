@@ -1005,6 +1005,15 @@ typedef struct {
 	size_t size;
 } Map;
 
+// Opens a file to read: a path, or "fd:N" for a descriptor the caller holds (Android's picked documents,
+// which this process may not open by path). The descriptor is duplicated, so it can be closed.
+int rtp_open_read(const char* path)
+{
+	if (strncmp(path, "fd:", 3) == 0)
+		return fcntl(atoi(path + 3), F_DUPFD_CLOEXEC, 0);
+	return open(path, O_RDONLY | O_CLOEXEC);
+}
+
 static int map_file(const char* path, Map* m)
 {
 	m->p = NULL;
@@ -1042,7 +1051,7 @@ static const uint8_t* map_region(const char* path, uint64_t offset, uint64_t siz
 {
 	m->p = NULL;
 	m->size = 0;
-	int fd = open(path, O_RDONLY);
+	int fd = rtp_open_read(path);
 	if (fd < 0)
 		return NULL;
 	long page = sysconf(_SC_PAGESIZE);

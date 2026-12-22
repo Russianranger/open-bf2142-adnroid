@@ -1,0 +1,68 @@
+package io.github.sami16kazah.openbf2142;
+
+import android.content.Context;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.util.Properties;
+
+/** The launcher's settings (files/launcher.properties): what the game and the touch controls read at start. */
+final class Settings {
+    int bots = 15;          // bots in singleplayer and co-op games the phone hosts (GeneralSettings.MaxBots)
+    int botSkill = 50;      // per cent (GeneralSettings.BotSkill)
+    boolean allUnlocks = true;
+    int graphics = Graphics.DEFAULT;
+    int renderScale = 0;    // per cent of the screen the frame is drawn at; 0: the graphics setting's
+    boolean online = false; // log in to an account service (OpenSpy); off: offline and LAN
+    boolean movies = false; // the intro movies (not played on Android yet: no Bink decoder)
+
+    private static File file(Context c) {
+        return new File(c.getExternalFilesDir(null), "launcher.properties");
+    }
+
+    static Settings load(Context c) {
+        Settings s = new Settings();
+        Properties p = new Properties();
+        try (FileInputStream in = new FileInputStream(file(c))) {
+            p.load(in);
+        } catch (Exception ignored) {
+            return s;
+        }
+        s.bots = clamp(num(p, "bots", s.bots), 0, 63);
+        s.botSkill = clamp(num(p, "botSkill", s.botSkill), 0, 100);
+        s.allUnlocks = num(p, "allUnlocks", 1) != 0;
+        s.graphics = clamp(num(p, "graphics", s.graphics), 0, Graphics.NAMES.length - 1);
+        s.renderScale = clamp(num(p, "renderScale", 0), 0, 100);
+        s.online = num(p, "online", 0) != 0;
+        s.movies = num(p, "movies", 0) != 0;
+        return s;
+    }
+
+    void save(Context c) {
+        Properties p = new Properties();
+        p.setProperty("bots", Integer.toString(bots));
+        p.setProperty("botSkill", Integer.toString(botSkill));
+        p.setProperty("allUnlocks", allUnlocks ? "1" : "0");
+        p.setProperty("graphics", Integer.toString(graphics));
+        p.setProperty("renderScale", Integer.toString(renderScale));
+        p.setProperty("online", online ? "1" : "0");
+        p.setProperty("movies", movies ? "1" : "0");
+        try (FileOutputStream out = new FileOutputStream(file(c))) {
+            p.store(out, "OpenBF2142 launcher");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static int num(Properties p, String key, int fallback) {
+        try {
+            return Integer.parseInt(p.getProperty(key, Integer.toString(fallback)).trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+}
