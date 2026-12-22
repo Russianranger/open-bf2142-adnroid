@@ -1,133 +1,346 @@
 # OpenBF2142 for Android
 
-Battlefield 2142 on Android phones, aimed at the Galaxy A25 (Mali-G68: Vulkan 1.1, no BC texture
-compression, about 5 GB RAM). It runs [Battlefield-2142-Decomp](https://github.com/ekwoka/Battlefield-2142-Decomp),
-a native C++ rewrite of the BF2142 1.51 engine (menus, singleplayer, co-op, conquest and Titan mode with bots,
-vehicles, LAN), built for Android with SDL3's GPU API on Vulkan. The app's launcher and touch controls come from
-the Battlefield 2 port [open-bf2-android](https://github.com/sami16kazah/open-bf2-android).
+Battlefield 2142 on Android phones. The port is aimed at the Samsung Galaxy A25: Mali-G68 GPU, Vulkan 1.1, no
+BC texture compression, about 5 GB of RAM.
 
-**No game files are included.** You need your own Battlefield 2142 (the DVD installer with the 1.50 update and
-the 1.51 patch, or an installed 1.51 game).
+It runs [Battlefield-2142-Decomp](https://github.com/ekwoka/Battlefield-2142-Decomp), a native C++17 rewrite of
+the Battlefield 2142 1.51 engine. The rewrite plays the game's own Flash menus, singleplayer, co-op, conquest
+and Titan mode with bots, vehicles, the HUD and LAN.
+
+This repository adds what the phone needs:
+- the engine built for Android, on SDL3's GPU API over Vulkan;
+- a texture path for GPUs without DXT;
+- an import of the game data from your own installer;
+- a launcher;
+- touch controls, taken from the Battlefield 2 port [open-bf2-android](https://github.com/sami16kazah/open-bf2-android);
+- bot games on every map size;
+- online play through a community server.
+
+**No game files are included, and none are downloaded.** You need your own Battlefield 2142: either the DVD
+installer with the 1.50 update and the 1.51 patch, or an installed 1.51 game.
+
+---
+
+## Contents
+
+- [Status](#status)
+- [Features](#features)
+- [Installing](#installing)
+- [The launcher](#the-launcher)
+- [Touch controls](#touch-controls)
+- [Map sizes and bots](#map-sizes-and-bots)
+- [Online play (NovGames)](#online-play-novgames)
+- [Logs and bug reports](#logs-and-bug-reports)
+- [How it works](#how-it-works)
+- [Building](#building)
+- [What is left to be fully ported](#what-is-left-to-be-fully-ported)
+- [Licenses](#licenses)
+
+---
 
 ## Status
 
-- PC test build (x86-64 Linux, Vulkan): main menu, singleplayer with bots on Cerbere Landing, Verdun and the other
-  bot maps at 16, 32 and 64 players. The game data import reproduces 1.51 exactly (all archives match DICE's
-  content fingerprints).
-- APK: builds; the first phone runs are pending (no adb here: the phone's log tells how it went).
-- Online: NovGames (see [Online play](#online-play-novgames)); on the PC its server list and its account service's
-  greeting work. Logging in needs an account of your own, not tried yet.
-- Not done yet: movies (no Bink decoder on Android), voice chat on Android, rendering details that the rewrite
-  itself has not finished.
+| Area | PC test build (Linux, Vulkan) | Galaxy A25 (Android 16) |
+| --- | --- | --- |
+| Game data import (installer → 1.51) | ✅ every archive matches DICE's fingerprints | ✅ |
+| Main menu, offline local account | ✅ | ✅ about 118 fps (Low) |
+| Singleplayer with bots, 16 players | ✅ | ✅ |
+| Singleplayer 32 / 64, "16-player bot area" mode | ✅ | ✅ 30–50 fps with 20 bots (Low) |
+| Singleplayer 32 / 64, "real 32/64 map" mode | ✅ | ⚠️ froze at the spawn screen; fixed, not yet confirmed on the phone |
+| Sound (OpenAL Soft), Python game modes | ✅ | ✅ |
+| Touch controls, menus, comm roses | — | 🔧 being tuned from phone reports |
+| Co-op, Titan mode | ✅ (rewrite) | ❔ not tried on the phone |
+| LAN | ✅ (rewrite) | ❔ not tried on the phone |
+| Online (NovGames) | ✅ server list and account service answer | ❔ login with an account not tried |
+| Intro and loading movies (Bink) | ✅ with FFmpeg | ❌ off on Android |
+| Voice chat | ✅ (rewrite, loopback) | ❌ not wired up on Android |
 
-Progress and the reasons behind each change are in [docs/port.md](docs/port.md).
+The reasons behind each change and the findings along the way are in [docs/port.md](docs/port.md).
 
-## What is here
+## Features
 
-- `engine/`: Battlefield-2142-Decomp as a git submodule, kept unmodified. The port's engine changes are
-  `patches/0001-openbf2142-android.patch`: the Android build (libmain.so), DXT textures decoded on the CPU for
-  GPUs without BC formats, a Vulkan device without the features Mali lacks, a render scale, the player state for
-  the touch controls, bot games at every map size, the unlocks switch, Python's home from the environment.
-- `tools/isextract/`: the game data import from the retail installer. InstallShield 10.5 cabinets are read with
-  [unshield](https://github.com/twogood/unshield) (MIT), the 1.50 update's RTPatch 7 deltas with our own
-  applier (format after [rtptool](https://github.com/bwrsandman/rtptool), MIT), the 1.51 patch's cabinets in
-  place inside its exe. Nothing from the installer is run. The app and the PC tool share the code.
-- `android/`: the app. `SetupActivity.java` (launcher), `GameImport.java` (import), `GameActivity.java` (the
-  game, SDL's activity), `FpsPad.java` with `TouchLayout.java` and `LayoutEditor.java` (touch and gamepad
-  controls), `MapSizes.java`, `Graphics.java`, `BotSettings.java`. `jni/` holds the native glue.
-- `tools/`:
-  - `build_apk.sh`: the APK (`out/android/OpenBF2142.apk`), in podman (`tools/android/Containerfile`: Android SDK
-    and NDK r27). `build_android_deps.sh`: SDL3, OpenAL Soft, CPython's Android build, the host shader tools.
-  - `build_linux.sh`: the PC test build (`out/linux/bin/bf2142`), in a Fedora container.
-  - `build_import_tool.sh`: the PC import tool (`out/host/bf2142-import`).
-  - `check_content.py`: compares a game folder's archives with DICE's fingerprints (`std_archive.md5`,
-    `archive.md5`).
-  - `map_sizes.py`: the launcher's map size edit for a PC game folder.
-  - `fetch_deps.sh`: the pinned third-party sources, checked by SHA-256.
+- **Your own game data, imported on the phone.** The importer works from either source:
+  - the DVD installer: InstallShield cabinets, then the 1.50 update's RTPatch deltas, then the 1.51 patch;
+  - an installed game folder.
+
+  Nothing from the installer is ever run. The result is checked to be byte-identical to retail 1.51.
+- **A launcher** with these settings:
+  - the game or mod;
+  - number of bots and bot skill;
+  - all unlocks;
+  - graphics presets and drawing resolution;
+  - every touch-control setting;
+  - online play;
+  - player name.
+- **No account needed offline.** The game signs in at once as a local account and opens on the main menu, like
+  BF2's local profiles.
+- **Bots on 16, 32 and 64-player maps** in singleplayer and co-op, with the launcher's number of bots (up to 63).
+- **Touch controls** from the BF2 port, with layouts that follow what you are doing (on foot, driver,
+  gunner, pilot, menus, comm roses), plus gamepad, mouse and keyboard support.
+- **Phone-friendly rendering:**
+  - DXT textures are decoded on the CPU, with smaller mip levels on Low and Medium;
+  - the game can draw at a lower resolution and scale up;
+  - the Vulkan device doesn't ask for features Mali lacks.
+- **Online play** through [NovGames](https://2142.novgames.ru/), since OpenSpy's BF2142 servers are down.
+- **A log file you can send:** the engine's whole output, crash backtraces, the loading timeline, and a watchdog
+  that notes where the game stopped if it ever stops drawing.
 
 ## Installing
 
-1. Install `OpenBF2142.apk` (open it on the phone and allow installing from that source). Android 9 or newer,
-   64-bit (arm64), Vulkan.
-2. Copy your Battlefield 2142 to the phone, e.g. to Download:
-   - the installer folder (as on the DVD: `Setup` with `data1.hdr`, `data1.cab`, `data2.cab`, plus
-     `BF2142_Update_1.50.exe` and `BF2142_Patch_1.51.exe`; about 5.8 GB), or
-   - an installed Battlefield 2142 1.51 (the folder holding `mods` and `python`).
-3. Start OpenBF2142 and choose that folder. The installer is unpacked and patched to 1.51 (about 2.4 GB, a few
-   minutes; nothing in it is run); an installed game is copied without its Windows programs. The import's own
-   log is `Android/data/io.github.sami16kazah.openbf2142/files/import.log`.
+1. Build the APK (see [Building](#building)) and install `OpenBF2142.apk`. On the phone, open it and allow
+   installing from that source. You need Android 9 or newer, 64-bit (arm64), with Vulkan.
+2. Copy your Battlefield 2142 to the phone, for example to `Download`. Either:
+   - the installer folder, as on the DVD: `Setup` with `data1.hdr`, `data1.cab` and `data2.cab`, plus
+     `BF2142_Update_1.50.exe` and `BF2142_Patch_1.51.exe` (about 5.8 GB), or
+   - an installed Battlefield 2142 1.51: the folder holding `mods` and `python`.
+3. Start OpenBF2142 and choose that folder.
+   - The installer is unpacked and patched to 1.51: about 2.4 GB, a few minutes.
+   - An installed game is copied without its Windows programs.
+   - The import's own log is `Android/data/io.github.sami16kazah.openbf2142/files/import.log`.
 
-On a PC, `tools/build_import_tool.sh` and then `out/host/bf2142-import "<installer folder>" out/content` make
-the same game folder, which can be copied over USB to
-`Android/data/io.github.sami16kazah.openbf2142/files/game` instead.
+On a PC you can make the same game folder:
+1. Run `tools/build_import_tool.sh`.
+2. Run `out/host/bf2142-import "<installer folder>" out/content`.
+3. Copy the result over USB to `Android/data/io.github.sami16kazah.openbf2142/files/game`.
 
-## In the app
+## The launcher
 
-- Launcher options: the game or mod (every folder in the game's `mods` with a `mod.desc`), number of bots and bot
-  skill, all weapons and unlocks (off: the kits' own weapons), graphics Low / Medium / High (texture size, the
-  game's quality presets, the drawing resolution), the drawing resolution itself, touch controls (shown / auto /
-  hidden, look and stick speeds, AIM mode, button size and visibility...), online play (Off, NovGames, OpenSpy)
-  and the local player name.
-- No account needed offline: with online play off the game signs in at once as a local account (the launcher's
-  player name, "Player" by default), made with its soldier the first time, and opens on the main menu, like BF2's
-  local profiles.
-- Map sizes: singleplayer and co-op list 16, 32 and 64 players on every map with bots, and the launcher's number of
-  bots is used for every game the menu starts. DICE's bot navigation covers only each map's 16-player area (on
-  the 32/64 conquest layouts bots stand at their bases), so 32 and 64 play the 16-player bot layer with the
-  conquest layout's whole combat area added: the whole map is open to you, and the bots fight in the middle.
-- Touch controls (from the BF2 port): a floating move stick, drag to look, FIRE, AIM, JUMP, CROUCH, RELOAD, ENTER,
-  weapon slots, vehicle sticks, MORE for every other key, EDIT HUD to move and resize controls. In menus a tap
-  is a click and KEYS opens the keyboard. Gamepads, mice and keyboards work too.
-- LAN: Multiplayer in the game's menu. Phones and PCs on the same Wi-Fi find each other (UDP 29900).
-- Log for bug reports: `Android/data/io.github.sami16kazah.openbf2142/files/openbf2142.log` (the run before it is
-  `openbf2142.prev.log`; a run that crashed or that Android ended keeps its log as
-  `openbf2142.crash-<date>-<time>.log`). The first lines say how the previous run ended (`ApplicationExitInfo`:
-  "LOW MEMORY" is Android ending the game). `[crash]` backtraces are symbolised against `out/android/symbols`
-  (`eu-addr2line -e out/android/symbols/libmain.so <offset>`).
+| Section | Options |
+| --- | --- |
+| Game | the game or mod: every folder in the game's `mods` that has a `mod.desc` |
+| Bots | number of bots (0–63), bot skill; how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
+| Graphics | Low / Medium / High: texture size, the game's quality presets, view distance, bloom, drawing resolution. Also the drawing resolution on its own (0 = the preset's) |
+| Touch controls | shown / auto / hidden; look and zoomed-look speed; turret and flight stick speeds; pedals for land vehicles, jets and gunships; tilt steering and lean; AIM mode; weapon tap; EXIT hold; shortest key press; button size and visibility; a left FIRE button in gunner and passenger seats; reset EDIT HUD |
+| Multiplayer | online play: Off (offline and LAN), NovGames, or OpenSpy; the local player name |
+| Play | starts the game |
+
+"Import the game files again" redoes the import, for example after copying a different version.
+
+## Touch controls
+
+- **On foot:**
+  - a floating move stick on the left; drag anywhere on the right to look;
+  - FIRE, AIM, JUMP, CROUCH / PRONE, RELOAD, weapon slots and the kit's items;
+  - SPOT and ORDERS open BF2142's comm roses: keep the finger down, slide to an entry, and lift to send it.
+- **In vehicles:** ENTER appears near a vehicle with a free seat, and EXIT appears while seated. The layout
+  changes for driver, gunner and pilot:
+  - tank and walker turrets have their own stick;
+  - aircraft get a flight stick, and pedals if you choose them;
+  - tilt steering and altitude hold use the vehicle's pitch, roll and height.
+- **Everywhere:**
+  - MORE holds every other key: map, scoreboard, commander, squad screen, F-keys;
+  - EDIT HUD moves and resizes every control;
+  - in menus a tap is a click, ESC is Escape, and KEYS opens the Android keyboard.
+- **Other devices:** gamepads, mice and keyboards work too. Gamepad buttons go through the touch controls'
+  key mapping.
+
+## Map sizes and bots
+
+The retail levels ship their singleplayer and co-op layers at **16 players only**. DICE's bot navigation (the
+navigation meshes and strategic areas) also covers only that 16-player part of each map.
+
+The port lists 16, 32 and 64 in the singleplayer and co-op menus for every map that has bots. It plays the bigger
+sizes in one of two ways, chosen in the launcher:
+
+- **Real 32/64 map** (default):
+  - the level's own conquest layout of that size, with its control points, main bases, vehicles and spawn points;
+  - bots spawn only where their navigation leads to the 16-player bot area;
+  - control points the bots can reach become their objectives, and each team starts with at least one of them;
+  - on some maps that is only a few points, so fewer bots are in play. On Verdun 64 it is two points.
+- **16-player bot area with the whole map open:**
+  - the 16-player bot layer, with the conquest layout's combat area added;
+  - you can go anywhere, and every bot fights around the middle of the map.
+
+The archives are never changed. The 32 and 64 entries are added to the levels' `.desc` files at start
+(`MapSizes.java`, `tools/map_sizes.py` for a PC game folder), and the layouts are built in memory.
 
 ## Online play (NovGames)
 
-GameSpy and EA ran BF2142's online services; community services run copies of them. OpenSpy's BF2142 hosts
-(fesl/gpcm.openspy.net) stopped resolving in December 2026, so the launcher's "Online play" offers
-[NovGames](https://2142.novgames.ru/) (the default for online) and OpenSpy.
+GameSpy and EA ran BF2142's online services, and community servers now run copies of them. OpenSpy's BF2142
+hosts (fesl/gpcm.openspy.net) stopped resolving in December 2026. The launcher therefore offers
+[NovGames](https://2142.novgames.ru/), and OpenSpy in case it comes back.
 
-- NovGames serves EA's account service (FESL) on novgames.ru:18300 over TLS 1.0 with a self-signed certificate,
-  GameSpy's presence on 29900 and the master server on 28910, as the NovGames launcher's redirects give the
-  retail game. The engine talks to them directly (`BF2142_ONLINE_PROVIDER=novgames`; `BF2142_ONLINE_HOST` names
-  another host serving the same). Two differences from OpenSpy needed changes: NovGames' FESL refuses the request
-  word 0xC0 and takes 0x80, and its server list ends with the four 0xff bytes alone.
-- Account: on the game's login page, CREATE NEW ACCOUNT (or NovGames' website), then log in with it. Use a
-  password you use nowhere else: these services store it as they get it.
-- PC check: `bf2142 --game <folder> --online --servers` lists NovGames' servers, `--fesl` shows its greeting
-  (with `BF2142_ONLINE_PROVIDER=novgames`).
+What NovGames serves, all at novgames.ru:
+- EA's account service (FESL) on port 18300, over TLS 1.0 with a self-signed certificate;
+- GameSpy presence on 29900;
+- the master server on 28910.
+
+The engine talks to them directly (`BF2142_ONLINE_PROVIDER=novgames`; `BF2142_ONLINE_HOST` names another host
+serving the same). Three things differ from OpenSpy and needed engine changes:
+- legacy TLS: security level 0, no certificate check;
+- the FESL request word 0x80 instead of 0xC0;
+- the server list ends with the four 0xff bytes alone and carries empty 0.0.0.0 entries.
+
+To get an account, use CREATE NEW ACCOUNT on the game's login page (or NovGames' website), then log in with it.
+**Use a password you use nowhere else:** these services store it as they get it.
+
+LAN works without any of this: choose Multiplayer in the game's menu. Phones and PCs on the same Wi-Fi find each
+other (UDP 29900).
+
+## Logs and bug reports
+
+All logs are in `Android/data/io.github.sami16kazah.openbf2142/files/`:
+
+| File | What |
+| --- | --- |
+| `openbf2142.log` | the current or last run: the engine's whole output |
+| `openbf2142.prev.log` | the run before it |
+| `openbf2142.crash-<date>-<time>.log` | a run that crashed or that Android ended |
+| `import.log` | the game data import |
+
+What to look for in them:
+- **First lines:** the build, the phone, free memory, the launcher's settings, and how the previous run ended
+  (`ApplicationExitInfo`; "LOW MEMORY" means Android ended the game).
+- **`[load]`:** the loading's progress, time and memory.
+- **`frame-stats`:** the frame rate and where the time goes, every 10 s.
+- **`[watchdog]`:** the game thread's stack, written when no frame has been drawn for 15 s while the game is on screen.
+- **`[crash]`:** a backtrace. Symbolise it against the unstripped libraries in `out/android/symbols`:
+  `eu-addr2line -e out/android/symbols/libmain.so <offset>`.
+
+## How it works
+
+```
+ APK (io.github.sami16kazah.openbf2142)
+ ├── SetupActivity     launcher, settings, first-start import (GameImport → libbf2142import.so)
+ └── GameActivity      SDL3's activity in its own process, touch controls (FpsPad) over the game
+       └── libmain.so  the BF2142 rewrite + port patch, started as bf2142_main(--game … --menu --view …)
+             ├── SDL3 (window, input, SDL_GPU on Vulkan)
+             ├── OpenAL Soft (sound)
+             ├── CPython 3.14 (the game's Python game modes; OpenSSL from the same package for online TLS)
+             └── game data in Android/data/<package>/files/game (imported from your copy)
+```
+
+- **`engine/`:** Battlefield-2142-Decomp as a git submodule, pinned and unmodified. All engine changes are in
+  `patches/0001-openbf2142-android.patch`:
+  - the Android build of `libmain.so`;
+  - CPU decoding of BC1/2/3 textures and the texture skip;
+  - a Vulkan device without clip distance, depth clamp or first-instance;
+  - the render scale;
+  - the published player state for the touch controls (`Main/AndroidState.cpp`);
+  - bot games at every map size (`Main/PortBotAreas.h`, `Game/PortReach.h`);
+  - the launcher's bot, unlock and graphics settings;
+  - the automatic offline login;
+  - the NovGames protocol differences;
+  - the loading log.
+- **`tools/isextract/`:** the game data import, shared by the app and the PC tool.
+  - InstallShield 10.5 cabinets are read with [unshield](https://github.com/twogood/unshield).
+  - InstallShield "Setup Player" exes are read in place.
+  - The 1.50 update's RTPatch 7.00 deltas go through our own applier, which follows
+    [rtptool](https://github.com/bwrsandman/rtptool)'s format notes. Version 7 differs from those notes; see
+    [docs/port.md](docs/port.md).
+  - The patch chain is base → 1.05 → 1.06 → 1.10 → 1.20 → 1.25 → 1.40 → 1.50, then the 1.51 cabinets.
+- **`android/`:** the app.
+  - `SetupActivity` is the launcher; `GameImport` reads your files through Android's file picker (SAF).
+  - `GameActivity` runs the game.
+  - `FpsPad`, `TouchLayout`, `LayoutEditor` and `TouchSettings` are the controls.
+  - `Graphics`, `BotSettings`, `ProfileFiles` and `MapSizes` handle the game's settings.
+  - `jni/` holds the native glue: the log, crash reports, the watchdog, and the import's JNI.
+- **`tools/`:** the build and check scripts:
+  - `build_apk.sh` and `build_android_deps.sh`: the APK and its dependencies, in a podman container with the
+    Android SDK and NDK r27;
+  - `build_linux.sh`: the PC test build;
+  - `build_import_tool.sh`: the PC import tool;
+  - `check_content.py`: compares a game folder with DICE's fingerprints;
+  - `map_sizes.py`: the launcher's map size edit, for a PC game folder;
+  - `fetch_deps.sh`: pinned third-party sources, checked by SHA-256.
 
 ## Building
 
+Requirements: git, podman (or docker), and about 10 GB of disk for the build images and build trees.
+
 ```bash
-git submodule update --init
+git clone --recursive https://github.com/sami16kazah/open-bf2142-adnroid
+cd open-bf2142-adnroid
 git -C engine apply ../patches/0001-openbf2142-android.patch
 tools/build_apk.sh            # out/android/OpenBF2142.apk
 tools/build_linux.sh          # PC test build: out/linux/bin/bf2142
 ```
 
-The builds run in podman (or docker). The first APK build makes the `bf2142-android-build` image, which downloads
-the Android SDK and NDK and accepts the Android SDK license. After changing engine code, save it with
-`git -C engine add -A -N && git -C engine diff > patches/0001-openbf2142-android.patch && git -C engine reset -q`.
+The first APK build makes the `bf2142-android-build` image. That image downloads the Android SDK and NDK and
+accepts the Android SDK license. The third-party sources pinned by `tools/fetch_deps.sh` are:
+- SDL3 3.4.20;
+- OpenAL Soft 1.24.3;
+- CPython 3.14.2's official Android build;
+- glslang;
+- SPIRV-Cross;
+- unshield.
 
-PC test run (from `engine/`, which holds the console tables in `symbols/`):
+After changing engine code, save it back into the patch:
+
+```bash
+git -C engine add -A -N && git -C engine diff > patches/0001-openbf2142-android.patch && git -C engine reset -q
+```
+
+To test on a PC, run from `engine/`, which holds the console tables in `symbols/`:
 
 ```bash
 XDG_CONFIG_HOME=$PWD/../out/pc-home ../out/linux/bin/bf2142 --game ../out/content --menu --view
 ```
 
-`BF2142_DECODE_BC=1 BF2142_TEXTURE_SKIP=1 BF2142_RENDER_SCALE=0.5` takes the phone's texture and drawing path on
-a PC.
+Adding `BF2142_DECODE_BC=1 BF2142_TEXTURE_SKIP=1 BF2142_RENDER_SCALE=0.5` makes the PC take the phone's texture
+and drawing path.
+
+## What is left to be fully ported
+
+The game is playable on the phone: menus, singleplayer at every size with bots, vehicles and sound. Before it
+can be called fully ported, these are still open, most important first.
+
+### Port (this repository)
+
+1. **Bots on the whole 32/64-player maps.** This is the biggest gap. DICE's bot navigation covers only each
+   map's 16-player area, so on the real big layouts bots can use only the control points that connect to it.
+   - A full solution needs new navigation meshes for the whole map, generated from the levels' collision meshes
+     (for example with Recast), plus strategic areas for every control point.
+   - Until then the launcher offers the two modes above.
+   - Where few points connect (Verdun 64), many bots wait for a free spawn point.
+2. **Confirm the "real 32/64 map" fix on the phone.** The freeze at the spawn screen (one team without spawn
+   points) is fixed and tested on the PC only.
+3. **Touch-control tuning from real play.**
+   - Steering tanks and walkers, and the turret stick speed.
+   - The comm roses (SPOT / ORDERS) on the phone.
+   - Titan-specific controls: the Titan's guns, drop pods, the commander's screen.
+   - Menus where BF2142's small buttons are hard to hit.
+4. **Performance.** On the A25 at Low with 20 bots the game runs at 30–50 fps, and bots and physics take 5–13
+   ms a frame. Still to do:
+   - Medium and High are untested on the phone;
+   - transcoding textures to ASTC or ETC2 instead of decoding to RGBA8 would cut memory and loading time;
+   - a dynamic resolution or a frame cap would smooth out busy fights.
+5. **Movies.** The intro and loading movies are Bink. On the PC they play through FFmpeg; the APK is built
+   without it (`BF2142_MOVIES=OFF`). Adding them needs an FFmpeg (or Bink-only) build for Android.
+6. **Voice chat on Android.** The rewrite has BF2142's voice chat (Speex, push-to-talk). It still needs
+   Android's microphone permission, an audio-capture path and a touch push-to-talk button.
+7. **Online play end to end.** NovGames' server list and account service answer, but these are untested:
+   - logging in, joining a server, ranked stats and online unlocks, with a real account;
+   - hosting an internet server from a phone.
+
+   LAN between phones and PCs also has not been tried yet.
+8. **Co-op and Titan mode on the phone.** Both run in the rewrite on the PC but have not been played on the A25.
+9. **Rewrite updates.** The submodule is pinned to the rewrite's `main` (67cfab7). Its `pr4-review-fixes` branch
+   has hundreds of newer commits that have not been taken in; the patch will need rebasing when they are.
+10. **Releases.** There is no prebuilt APK yet; build it from source. The APK carries no game data, so it could
+    be published once it has been tested on more than one phone.
+
+### Engine (the rewrite itself, upstream)
+
+These come from Battlefield-2142-Decomp's own state and are best fixed there:
+
+- **Console methods.** Most of the game's 2,449 script methods are not implemented yet. A level load logs
+  thousands of "Unknown object or method" calls, so some scripted details do nothing.
+- **Rendering details.** Some are still in progress upstream, for example distant overgrowth billboards, water
+  reflections and some effects.
+- **Retail data gaps.** A few sounds and HUD files that the scripts ask for are missing from the retail data
+  itself: BF2 leftovers and renamed voice files. The original game hits these too.
 
 ## Licenses
 
-Third-party parts: Battlefield-2142-Decomp states that its code carries no restrictions; unshield and rtptool
-(whose format notes the RTPatch applier follows) are MIT; SDL3 is zlib; OpenAL Soft is LGPL-2.1 (linked
-dynamically); CPython is PSF. Battlefield 2142 and its data belong to their owners.
+Third-party parts:
+- Battlefield-2142-Decomp states that its code carries no restrictions.
+- unshield, and rtptool (whose format notes the RTPatch applier follows), are MIT.
+- SDL3 is zlib.
+- OpenAL Soft is LGPL-2.1, linked dynamically.
+- CPython is PSF.
+
+Battlefield 2142 and its data belong to their owners. This project contains no game code or assets.
 
 ---
 
