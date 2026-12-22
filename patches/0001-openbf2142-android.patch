@@ -174,10 +174,10 @@ index d0ee08d..a80ab52 100644
  	GameWorld(world::ObjectTemplateManager& templates, world::ObjectManager& objects, uint32_t seed = 0x759dc150);
 diff --git a/src/Game/PortReach.h b/src/Game/PortReach.h
 new file mode 100644
-index 0000000..b3dc149
+index 0000000..3e4b3b3
 --- /dev/null
 +++ b/src/Game/PortReach.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,88 @@
 +// [OpenBF2142 port] Where bots can go on a big layout (main.cpp, "Bot games at every size"): the retail
 +// levels' bot navigation covers their 16-player areas, and from most places of the 32 and 64-player conquest
 +// layouts no way leads there. With an anchor set (a point of the level's own bot area), a bot spawns only at
@@ -186,9 +186,10 @@ index 0000000..b3dc149
 +
 +#include "AI/NavMesh.h"
 +
-+#include <map>
++#include <chrono>
++#include <cstdio>
 +#include <mutex>
-+#include <utility>
++#include <vector>
 +
 +namespace dice::hfe::port {
 +
@@ -203,7 +204,10 @@ index 0000000..b3dc149
 +	return anchor;
 +}
 +
-+// Whether the navigation leads from `from` to the anchor (true without an anchor); kept per 4 m cell.
++// Whether the navigation leads from `from` to the anchor (true without an anchor): both stand on polygons of
++// one connected part of the mesh (its walkable polygons joined across shared edges, found once per mesh). A
++// path search per spawn point (the first version) stalled a phone for minutes on a big layout: a point with no
++// way searches the whole mesh.
 +inline bool reachesAnchor(const ai::NavMesh& mesh, const ai::Vec3& from)
 +{
 +	const BotAnchor& anchor = botAnchor();
@@ -211,35 +215,63 @@ index 0000000..b3dc149
 +		return true;
 +	}
 +	static std::mutex lock;
-+	static std::map<std::pair<int, int>, bool> known;
 +	static const ai::NavMesh* knownMesh = nullptr;
++	static const void* knownPolygons = nullptr;
++	static size_t knownCount = 0;
++	static std::vector<int32_t> part;
++	static int32_t anchorPart = -1;
 +	static ai::Vec3 knownAnchor;
-+	const std::pair<int, int> cell {static_cast<int>(from.x / 4), static_cast<int>(from.z / 4)};
-+	{
-+		std::lock_guard<std::mutex> guard(lock);
-+		if (knownMesh != &mesh || !(knownAnchor == anchor.at)) {
-+			known.clear();
-+			knownMesh = &mesh;
-+			knownAnchor = anchor.at;
-+		}
-+		const auto it = known.find(cell);
-+		if (it != known.end()) {
-+			return it->second;
-+		}
-+	}
-+	const bool reached = mesh.findPolygon(from) >= 0 && !ai::findPath(mesh, from, anchor.at).empty();
 +	std::lock_guard<std::mutex> guard(lock);
-+	known[cell] = reached;
-+	return reached;
++	if (knownMesh != &mesh || knownPolygons != mesh.polygons.data() || knownCount != mesh.polygons.size()
++		|| !(knownAnchor == anchor.at)) {
++		const auto started = std::chrono::steady_clock::now();
++		knownMesh = &mesh;
++		knownPolygons = mesh.polygons.data();
++		knownCount = mesh.polygons.size();
++		knownAnchor = anchor.at;
++		const ai::CostProfile profile;
++		part.assign(mesh.polygons.size(), -1);
++		std::vector<uint32_t> todo;
++		int32_t next = 0;
++		for (uint32_t start = 0; start < mesh.polygons.size(); ++start) {
++			if (part[start] >= 0 || profile.cost(mesh.polygons[start].costClass) < 0) {
++				continue;
++			}
++			part[start] = next;
++			todo.assign(1, start);
++			while (!todo.empty()) {
++				const uint32_t polygon = todo.back();
++				todo.pop_back();
++				for (uint32_t k = 0; k < mesh.polygons[polygon].vertexCount; ++k) {
++					const int32_t other = mesh.neighbour(polygon, k);
++					if (other >= 0 && static_cast<size_t>(other) < part.size() && part[static_cast<size_t>(other)] < 0
++						&& profile.cost(mesh.polygons[static_cast<size_t>(other)].costClass) >= 0) {
++						part[static_cast<size_t>(other)] = next;
++						todo.push_back(static_cast<uint32_t>(other));
++					}
++				}
++			}
++			++next;
++		}
++		const int32_t at = mesh.findPolygon(anchor.at);
++		anchorPart = at >= 0 && static_cast<size_t>(at) < part.size() ? part[static_cast<size_t>(at)] : -1;
++		std::printf("[AI] bot reach: %zu polygons in %d parts, the bot area's part %d (%.0f ms)\n", part.size(), next, anchorPart,
++			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
++	}
++	if (anchorPart < 0) {
++		return true; // the anchor is off the mesh: no test
++	}
++	const int32_t polygon = mesh.findPolygon(from);
++	return polygon >= 0 && static_cast<size_t>(polygon) < part.size() && part[static_cast<size_t>(polygon)] == anchorPart;
 +}
 +
 +} // namespace dice::hfe::port
 diff --git a/src/Main/AndroidState.cpp b/src/Main/AndroidState.cpp
 new file mode 100644
-index 0000000..ef96795
+index 0000000..cb3111b
 --- /dev/null
 +++ b/src/Main/AndroidState.cpp
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,53 @@
 +// [Android port] The local player's situation for the Android touch controls (android/jni, FpsPad.java).
 +// Published by the game loop (publishAndroidState) and read from the Java UI thread through JNI.
 +#include "AndroidState.h"
@@ -249,6 +281,7 @@ index 0000000..ef96795
 +namespace {
 +std::atomic<int> g_states[8];
 +std::atomic<bool> g_rose {false};
++std::atomic<unsigned> g_beats {0};
 +} // namespace
 +
 +namespace dice::hfe::android {
@@ -256,6 +289,11 @@ index 0000000..ef96795
 +void publishRose(bool open)
 +{
 +	g_rose.store(open, std::memory_order_relaxed);
++}
++
++void heartbeat()
++{
++	g_beats.fetch_add(1, std::memory_order_relaxed);
 +}
 +
 +void publishState(int index, int value)
@@ -282,12 +320,17 @@ index 0000000..ef96795
 +{
 +	return g_rose.load(std::memory_order_relaxed) ? 1 : 0;
 +}
++
++extern "C" unsigned bf2142AndroidHeartbeats()
++{
++	return g_beats.load(std::memory_order_relaxed);
++}
 diff --git a/src/Main/AndroidState.h b/src/Main/AndroidState.h
 new file mode 100644
-index 0000000..d476e15
+index 0000000..1f16a0e
 --- /dev/null
 +++ b/src/Main/AndroidState.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,20 @@
 +// [Android port] The local player's situation for the Android touch controls (AndroidState.cpp).
 +#pragma once
 +
@@ -298,12 +341,16 @@ index 0000000..d476e15
 +// A comm rose (Q / T) is open: the game shows a pointer, which the touch controls steer like the mouse they
 +// hold in play (Viewer.cpp).
 +void publishRose(bool open);
++// A frame (menu, loading screen or game) went by: the Android watchdog logs the game thread's stack when they
++// stop coming (android/jni/AndroidMain.cpp).
++void heartbeat();
 +
 +} // namespace dice::hfe::android
 +
 +// Read by the JNI glue (android/jni/AndroidMain.cpp).
 +extern "C" void bf2142AndroidPlayerStates(int* out, int count);
 +extern "C" int bf2142AndroidRoseOpen();
++extern "C" unsigned bf2142AndroidHeartbeats();
 diff --git a/src/Main/CMakeLists.txt b/src/Main/CMakeLists.txt
 index 008d332..292c0e0 100644
 --- a/src/Main/CMakeLists.txt
@@ -348,10 +395,10 @@ index 23e0293..6af6eab 100644
  
 diff --git a/src/Main/PortBotAreas.h b/src/Main/PortBotAreas.h
 new file mode 100644
-index 0000000..21a2b6c
+index 0000000..ff376e7
 --- /dev/null
 +++ b/src/Main/PortBotAreas.h
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,350 @@
 +// [OpenBF2142 port] Bot games at 32 and 64 players (main.cpp, "Bot games at every size"): the level's 16-player
 +// bot layer (its control points, spawns and bot areas, which DICE's bot navigation covers) with the combat areas
 +// of the conquest layout of the chosen size added, so the player can use the whole map. The bot layer's own
@@ -502,15 +549,23 @@ index 0000000..21a2b6c
 +	return out;
 +}
 +
-+// Every capturable control point the bots can use starts with the team of the nearest main base (so bots have
-+// places to spawn beside the fight from the start); the others keep theirs.
++// The capturable control points the bots can use: a neutral one starts with the team of the nearest main base (so
++// bots have places to spawn beside the fight from the start), one a team holds keeps it; then a team left
++// without any (Suez Canal 64: only PAC has main bases, EU holds every point) gets the one nearest its own side,
++// from a team that keeps one. Else its bots would find no spawn point.
 +inline std::string teamsFromBases(const std::string& layout, int& changed, const std::function<bool(const LayoutPoint&)>& usable)
 +{
 +	changed = 0;
 +	const std::vector<LayoutPoint> points = layoutPoints(layout);
 +	std::map<std::string, int> teamOf;
++	std::vector<const LayoutPoint*> reached;
 +	for (const LayoutPoint& p : points) {
 +		if (p.fixed || !p.placed || (usable && !usable(p))) {
++			continue;
++		}
++		reached.push_back(&p);
++		if (p.team == 1 || p.team == 2) {
++			teamOf[p.name] = p.team;
 +			continue;
 +		}
 +		float best = 1e30f;
@@ -525,8 +580,59 @@ index 0000000..21a2b6c
 +				team = base.team;
 +			}
 +		}
-+		if (team) {
-+			teamOf[p.name] = team;
++		teamOf[p.name] = team;
++	}
++	for (const int team : {1, 2}) {
++		const auto held = [&](int t) {
++			int n = 0;
++			for (const LayoutPoint* p : reached) {
++				n += teamOf[p->name] == t;
++			}
++			return n;
++		};
++		if (held(team) > 0) {
++			continue;
++		}
++		// the team's side: its main bases, else every point it holds in the layout
++		float hx = 0, hz = 0;
++		int count = 0;
++		for (const bool bases : {true, false}) {
++			for (const LayoutPoint& p : points) {
++				if (p.placed && p.team == team && p.fixed == bases) {
++					hx += p.x;
++					hz += p.z;
++					++count;
++				}
++			}
++			if (count) {
++				break;
++			}
++		}
++		if (!count) {
++			continue;
++		}
++		hx /= static_cast<float>(count);
++		hz /= static_cast<float>(count);
++		const LayoutPoint* pick = nullptr;
++		float best = 1e30f;
++		for (const LayoutPoint* p : reached) {
++			const int owner = teamOf[p->name];
++			if (owner != 0 && held(owner) < 2) {
++				continue; // the other team keeps its last one
++			}
++			const float dx = p->x - hx, dz = p->z - hz;
++			if (dx * dx + dz * dz < best) {
++				best = dx * dx + dz * dz;
++				pick = p;
++			}
++		}
++		if (pick) {
++			teamOf[pick->name] = team;
++		}
++	}
++	for (const LayoutPoint* p : reached) {
++		if (teamOf[p->name] == p->team || teamOf[p->name] == 0) {
++			teamOf.erase(p->name);
 +		}
 +	}
 +	std::string out;
@@ -708,7 +814,7 @@ index ad9e518..315af44 100644
  		}
  	};
 diff --git a/src/Main/Viewer.cpp b/src/Main/Viewer.cpp
-index a92fab6..57b9073 100644
+index a92fab6..bd1125c 100644
 --- a/src/Main/Viewer.cpp
 +++ b/src/Main/Viewer.cpp
 @@ -1,4 +1,8 @@
@@ -728,17 +834,18 @@ index a92fab6..57b9073 100644
  #include <algorithm>
  #include <cmath>
  #include <vector>
-@@ -704,6 +709,9 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -704,6 +709,10 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  			const bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
  			const bool capture = gameplayMouseCaptureWanted(playing, pointer, menuUp, focused);
  			const char* pointerWhy = options.pointerReason ? options.pointerReason() : nullptr;
 +#if defined(__ANDROID__)
 +			android::publishRose(playing && pointerWhy && std::strcmp(pointerWhy, "comm-rose") == 0);
++			android::heartbeat();
 +#endif
  			const bool confine = gameplayPointerConfined(playing, pointer, menuUp, focused, pointerWhy);
  			if (capture != captureWantedBefore) {
  				SDL_SetWindowRelativeMouseMode(window, capture);
-@@ -1065,6 +1073,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -1065,6 +1074,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  				stats.dropFrame(Stats::now()); // nothing drawn: not a frame
  				continue;
  			}
@@ -784,7 +891,7 @@ index a92fab6..57b9073 100644
  			gpu->ensureDepth(target, width, height);
  			if (options.onCamera) {
  				const render::Vec3f forward = camera.forward();
-@@ -1089,6 +1136,18 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -1089,6 +1137,18 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  				Stats::Scope timed(Stats::Draw);
  				level.draw(commands, swapchain, target, camera, sources.lights);
  			}
@@ -803,11 +910,21 @@ index a92fab6..57b9073 100644
  			{
  				Stats::Scope timed(Stats::Submit);
  				SDL_SubmitGPUCommandBuffer(commands);
+@@ -1217,6 +1277,9 @@ Window::MenuScreen::~MenuScreen() { m_state->window.impl->gpu->releaseTarget(m_s
+ bool Window::MenuScreen::frame()
+ {
+ 	Window::Impl& shown = *m_state->window.impl;
++#if defined(__ANDROID__)
++	android::heartbeat();
++#endif
+ 	shown.runScript();
+ 	SDL_Event event;
+ 	while (SDL_PollEvent(&event)) {
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..94527ab 100644
+index 95f94e6..a33392d 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
-@@ -161,6 +161,13 @@
+@@ -161,6 +161,16 @@
  #include <fstream>
  #include <map>
  #include <set>
@@ -818,10 +935,13 @@ index 95f94e6..94527ab 100644
 +#endif
 +#include "PortBotAreas.h"
 +#include "Game/PortReach.h"
++#ifdef __linux__
++#include <unistd.h>
++#endif
  #include <sstream>
  #include <string>
  #include <vector>
-@@ -274,6 +281,9 @@ struct Options {
+@@ -274,6 +284,9 @@ struct Options {
  	std::string menuScript;      // --menu-script "wait:12 click:x,y type:text ...": drive the menu headless
  	std::string login;           // --login [name:password[@soldier]]: log in (FESL, then GameSpy Presence); bare: the configured credentials
  	bool online = false;         // --online: the live services (OpenSpy); without it only this machine (Net/OnlineConfig.h)
@@ -831,7 +951,7 @@ index 95f94e6..94527ab 100644
  	bool openspyEmulator = false; // --openspy-emulator: run the local stand-ins of OpenSpy's services (Net/OpenSpyEmulator.h)
  	std::vector<std::string> emulatorAccounts; // --emulator-account name:password@soldier[,soldier]
  	std::vector<std::string> emulatorCdKeys;   // --emulator-cdkey KEY: the CD-key service takes only these
-@@ -433,6 +443,8 @@ bool parseOptions(int argc, char** argv, Options& options)
+@@ -433,6 +446,8 @@ bool parseOptions(int argc, char** argv, Options& options)
  			options.login = hasValue && argv[i + 1][0] != '-' && argv[i + 1][0] != '+' ? argv[++i] : "config";
  		} else if (arg == "--online") {
  			options.online = true;
@@ -840,7 +960,7 @@ index 95f94e6..94527ab 100644
  		} else if (arg == "--openspy-emulator") {
  			options.openspyEmulator = true;
  		} else if (arg == "--emulator-account" && hasValue) {
-@@ -1701,6 +1713,140 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
+@@ -1701,6 +1716,140 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
  	}
  }
  
@@ -981,7 +1101,7 @@ index 95f94e6..94527ab 100644
  void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorld& round, const game::GameLogic& logic,
  	bool scoreboard, bool commanderScreen, std::optional<float> viewHeading, uint32_t insideTitan,
  	const nametags::Nametags::View* rangeView)
-@@ -1727,6 +1873,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
+@@ -1727,6 +1876,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
  		g_playerControlMap =
  			input::ControlMaps::playerMapFor(inVehicle, t && category != t->settings().end() ? category->second : std::string());
  	}
@@ -991,7 +1111,7 @@ index 95f94e6..94527ab 100644
  	// The in-game HUD stays up while dead (the spawn screen is part of it);
  	// the soldier's own items have their own show variables.
  	const bool connected = world.localPlayer() >= 0;
-@@ -2526,6 +2675,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
+@@ -2526,6 +2678,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
  				std::atoi(name.substr(size, file - size - 1).c_str())});
  		}
  	}
@@ -1015,7 +1135,7 @@ index 95f94e6..94527ab 100644
  	return maps;
  }
  
-@@ -4572,6 +4738,19 @@ int runGame(Options& options, Session& session)
+@@ -4572,6 +4741,19 @@ int runGame(Options& options, Session& session)
  			session.movies.takeNext();
  		}
  	}
@@ -1035,7 +1155,38 @@ index 95f94e6..94527ab 100644
  	// The menu before any level: it runs alone until it quits or starts a
  	// game (Multiplay.createServer), which then loads like +level.
  	if (menu.loaded() && !startedGame && options.level.empty() && (!options.menuScript.empty() || (options.screenshot.empty() && options.view))) {
-@@ -5174,9 +5353,93 @@ int runGame(Options& options, Session& session)
+@@ -5078,8 +5260,30 @@ int runGame(Options& options, Session& session)
+ 	}
+ #endif
+ 	// Shows how far loading got (a few frames of the loading screen).
++	// [OpenBF2142 port] the loading's progress, time and memory in the log (a phone that stops while loading)
++	const auto loadStarted = std::chrono::steady_clock::now();
++	int loadLogged = -1;
+ 	const auto loadingStep = [&](float progress, [[maybe_unused]] int frames = 3) {
++		if (static_cast<int>(progress * 20) != loadLogged) {
++			loadLogged = static_cast<int>(progress * 20);
++			long memory = 0;
++#ifdef __linux__
++			if (FILE* statm = std::fopen("/proc/self/statm", "r")) {
++				long size = 0, resident = 0;
++				if (std::fscanf(statm, "%ld %ld", &size, &resident) == 2) {
++					memory = resident * (sysconf(_SC_PAGESIZE) / 1024) / 1024;
++				}
++				std::fclose(statm);
++			}
++#endif
++			std::printf("[load] %3.0f%% at %.1f s, %ld MB\n", progress * 100,
++				std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStarted).count(), memory);
++			std::fflush(stdout);
++		}
+ 		loadingBindings.setLoading(progress);
++#if defined(__ANDROID__)
++		dice::hfe::android::heartbeat();
++#endif
+ #if BF2142_HAS_RENDERER
+ 		for (int i = 0; loadingScreen && i < frames; ++i) {
+ 			loadingScreen->frame();
+@@ -5174,9 +5378,101 @@ int runGame(Options& options, Session& session)
  		// v_arg1 is "host" on the server (a local game hosts) and "client"
  		// otherwise; spawners and control points only exist on the host
  		// (on a server's game they come as its ghosts).
@@ -1125,14 +1276,22 @@ index 95f94e6..94527ab 100644
 +				const std::string owned = dice::hfe::port::teamsFromBases(layout, changed, botUsable);
 +				layoutPath = layer(options.gameMode, options.mapSize);
 +				files.addMemoryFile(layoutPath, std::vector<uint8_t>(owned.begin(), owned.end()));
-+				std::printf("[level] %d control points the bots reach start with the nearest base's team\n", changed);
++				int reached = 0, held[3] = {};
++				for (const dice::hfe::port::LayoutPoint& p : dice::hfe::port::layoutPoints(owned)) {
++					if (!p.fixed && p.placed && (!botUsable || botUsable(p))) {
++						++reached;
++						++held[p.team >= 0 && p.team <= 2 ? p.team : 0];
++					}
++				}
++				std::printf("[level] the bots reach %d control points: team 1 holds %d, team 2 %d, neutral %d (%d changed)\n",
++					reached, held[1], held[2], held[0], changed);
 +			}
 +		}
 +		run(layoutPath.c_str(), {session.client ? "client" : "host"});
  		if (!options.dedicated) {
  			// The level loaded (the sound manager's event 5/3, 0x007fb6c0):
  			// Sound/GameSounds.con's S_Game_* sounds (0x007fbb90), then
-@@ -5207,9 +5470,22 @@ int runGame(Options& options, Session& session)
+@@ -5207,9 +5503,22 @@ int runGame(Options& options, Session& session)
  			}
  			run("AI/AIDefaultStrategies.ai");
  			run("AI/AIDefaultStrategiesAdd.ai");

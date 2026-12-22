@@ -16,9 +16,14 @@
 #include <unistd.h>
 #include <unwind.h>
 
+#include <atomic>
 #include <string>
+#include <thread>
+
+#include <sys/syscall.h>
 
 int bf2142_main(int argc, char** argv);
+extern "C" unsigned bf2142AndroidHeartbeats(); // frames gone by (engine: Main/AndroidState.cpp)
 
 namespace {
 
@@ -79,6 +84,61 @@ void crashReports()
     for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &action, nullptr);
 }
 
+// --- the watchdog: when no frame (menu, loading screen or game) has gone by for a while, the log gets the game
+// thread's stack and the memory, so a phone that stops loading or playing says where (there is no adb).
+std::atomic<bool> g_visible {true};
+pid_t g_gameThread = 0;
+
+long kilobytes(const char* file, const char* key)
+{
+    FILE* f = fopen(file, "r");
+    if (!f) return -1;
+    char line[256];
+    long value = -1;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, key, strlen(key)) == 0) {
+            value = strtol(line + strlen(key), nullptr, 10);
+            break;
+        }
+    }
+    fclose(f);
+    return value;
+}
+
+void stackRequested(int, siginfo_t*, void*)
+{
+    dprintf(2, "[watchdog] the game thread is at:\n");
+    Frames f {0};
+    _Unwind_Backtrace(frame, &f);
+}
+
+void watchdog()
+{
+    struct sigaction action {};
+    action.sa_sigaction = stackRequested;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+    sigaction(SIGUSR2, &action, nullptr);
+    unsigned last = bf2142AndroidHeartbeats();
+    int still = 0, reported = 0;
+    for (;;) {
+        sleep(1);
+        const unsigned now = bf2142AndroidHeartbeats();
+        if (now != last || !g_visible.load()) {
+            if (reported) dprintf(2, "[watchdog] frames again after %d s\n", still);
+            last = now;
+            still = reported = 0;
+            continue;
+        }
+        ++still;
+        if (still == 15 || (still > 15 && still % 30 == 0)) {
+            ++reported;
+            dprintf(2, "\n[watchdog] no frame for %d s; game memory %ld MB, phone memory free %ld MB\n", still,
+                kilobytes("/proc/self/status", "VmRSS:") / 1024, kilobytes("/proc/meminfo", "MemAvailable:") / 1024);
+            if (g_gameThread) syscall(SYS_tgkill, getpid(), g_gameThread, SIGUSR2);
+        }
+    }
+}
+
 std::string jstr(JNIEnv* env, jstring s)
 {
     if (!s) return {};
@@ -122,6 +182,12 @@ JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_native
     return (window && SDL_GetWindowRelativeMouseMode(window)) || bf2142AndroidRoseOpen() ? 1 : 0;
 }
 
+// The game is on screen (the watchdog stays quiet while it is not: SDL holds the game thread then).
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativeVisible(JNIEnv*, jclass, jboolean visible)
+{
+    g_visible.store(visible == JNI_TRUE);
+}
+
 // The local player's situation for the touch controls (engine side: Main/AndroidState.cpp).
 void bf2142AndroidPlayerStates(int* out, int count);
 JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativePlayerStates(JNIEnv* env, jclass, jintArray out)
@@ -144,6 +210,8 @@ int SDL_main(int argc, char* argv[])
     // The engine starts SDL's text input whenever a menu is up (Viewer.cpp), which on a phone would put the
     // Android keyboard over every menu: the keyboard opens only from the touch controls' KEYS.
     SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+    g_gameThread = static_cast<pid_t>(syscall(SYS_gettid));
+    std::thread(watchdog).detach();
     const int result = bf2142_main(argc, argv);
     fprintf(stderr, "[android] the game ended (%d)\n", result);
     fflush(stdout);

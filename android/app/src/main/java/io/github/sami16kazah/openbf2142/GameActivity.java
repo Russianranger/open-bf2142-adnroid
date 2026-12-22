@@ -25,6 +25,7 @@ public class GameActivity extends SDLActivity {
     private static native void nativeLog(String line);
     private static native int nativeInGame();
     private static native void nativePlayerStates(int[] out);
+    private static native void nativeVisible(boolean visible);
 
     private static GameActivity current;
     private FpsPad pad;
@@ -192,6 +193,20 @@ public class GameActivity extends SDLActivity {
             case 10: return "closed by the user";
             default: return "reason " + reason;
         }
+    }
+
+    /** The native watchdog logs where the game stopped when frames stop coming; while the game is in the
+     *  background SDL holds it on purpose. */
+    @Override
+    protected void onPause() {
+        if (nativeReady) nativeVisible(false);
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (nativeReady) nativeVisible(true);
     }
 
     @Override

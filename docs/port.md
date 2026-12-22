@@ -61,9 +61,16 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   menu's map scan lists them (the archives stay untouched).
 - `BF2142_BIG_MAPS=layout` (the launcher's default "Real 32/64 map"): the conquest layout of the chosen size;
   only the control points from which the navigation reaches the bot layer's first order position (Game/
-  PortReach.h, findPath) get bot areas and the nearest base's team, and bots spawn only at spawn points that
-  reach it (on Verdun 64: Valley Farm and Church, so few bots). The other choice keeps the bot layer with the
-  big combat area.
+  PortReach.h) get bot areas and the nearest base's team, and bots spawn only at spawn points that reach it
+  (on Verdun 64: Valley Farm and Church, so few bots). The other choice keeps the bot layer with the big combat
+  area. A neutral point the bots reach starts with the nearest main base's team, a held one keeps its team, and
+  a team left without any gets the one nearest its side (Suez Canal 64: only PAC has main bases and EU holds
+  every point; the first rule gave PAC all four, EU's bots never spawned and retried every frame, which froze
+  the phone at the spawn screen). Reaching is "on a polygon of the anchor's connected part of the mesh" (a flood fill once per mesh, 1 ms
+  on a PC); the first version searched a path per spawn try, which the phone could not keep up with.
+- The phone's log: `[load]` lines give the loading's progress, time and memory; a watchdog (android/jni/
+  AndroidMain.cpp) logs the game thread's stack and the memory when no frame has gone by for 15 s while the game
+  is on screen (frames: Viewer.cpp, the menu screen, the loading steps).
 - Touch: an open comm rose (Q / T) keeps the touch controls in play (nativeInGame, HUD mode 3 published from
   Viewer.cpp's pointer reason "comm-rose"); the SPOT / ORDERS finger steers BF2142's rose pointer in screen
   pixels (ROSE_GAIN 2.2) and the entry is sent when Q / T goes up (no click: it would send twice). Vehicle
