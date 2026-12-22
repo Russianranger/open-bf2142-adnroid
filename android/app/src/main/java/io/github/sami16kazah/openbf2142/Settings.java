@@ -14,7 +14,13 @@ final class Settings {
     boolean allUnlocks = true;
     int graphics = Graphics.DEFAULT;
     int renderScale = 0;    // per cent of the screen the frame is drawn at; 0: the graphics setting's
-    boolean online = false; // log in to an account service (OpenSpy); off: offline and LAN
+    /** Online play: ONLINE_OFF (offline and LAN, signed in at once as the local account `name`), or an account
+     *  service the game's login page logs in to. OpenSpy's BF2142 services stopped answering in December 2026. */
+    static final int ONLINE_OFF = 0, ONLINE_NOVGAMES = 1, ONLINE_OPENSPY = 2;
+    static final String[] ONLINE_NAMES = {"Off (offline and LAN)", "NovGames", "OpenSpy"};
+    int online = ONLINE_OFF;
+    /** The local account and soldier name for offline play (made the first time). */
+    String name = "Player";
     boolean movies = false; // the intro movies (not played on Android yet: no Bink decoder)
 
     private static File file(Context c) {
@@ -34,7 +40,9 @@ final class Settings {
         s.allUnlocks = num(p, "allUnlocks", 1) != 0;
         s.graphics = clamp(num(p, "graphics", s.graphics), 0, Graphics.NAMES.length - 1);
         s.renderScale = clamp(num(p, "renderScale", 0), 0, 100);
-        s.online = num(p, "online", 0) != 0;
+        s.online = clamp(num(p, "online", 0), 0, ONLINE_NAMES.length - 1);
+        String n = p.getProperty("name", s.name).trim();
+        if (n.matches("[A-Za-z0-9_\\-\\[\\]]{1,20}")) s.name = n;
         s.movies = num(p, "movies", 0) != 0;
         return s;
     }
@@ -46,7 +54,8 @@ final class Settings {
         p.setProperty("allUnlocks", allUnlocks ? "1" : "0");
         p.setProperty("graphics", Integer.toString(graphics));
         p.setProperty("renderScale", Integer.toString(renderScale));
-        p.setProperty("online", online ? "1" : "0");
+        p.setProperty("online", Integer.toString(online));
+        p.setProperty("name", name);
         p.setProperty("movies", movies ? "1" : "0");
         try (FileOutputStream out = new FileOutputStream(file(c))) {
             p.store(out, "OpenBF2142 launcher");

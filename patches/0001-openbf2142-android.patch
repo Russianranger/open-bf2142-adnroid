@@ -252,7 +252,7 @@ index a92fab6..47dc7a0 100644
  				Stats::Scope timed(Stats::Submit);
  				SDL_SubmitGPUCommandBuffer(commands);
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..7c166f6 100644
+index 95f94e6..418384a 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
 @@ -161,6 +161,11 @@
@@ -267,7 +267,26 @@ index 95f94e6..7c166f6 100644
  #include <sstream>
  #include <string>
  #include <vector>
-@@ -1701,6 +1706,114 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
+@@ -274,6 +279,9 @@ struct Options {
+ 	std::string menuScript;      // --menu-script "wait:12 click:x,y type:text ...": drive the menu headless
+ 	std::string login;           // --login [name:password[@soldier]]: log in (FESL, then GameSpy Presence); bare: the configured credentials
+ 	bool online = false;         // --online: the live services (OpenSpy); without it only this machine (Net/OnlineConfig.h)
++	// [OpenBF2142 port] --auto-login <name>: the menu signs in offline at once as that local account (made
++	// with a soldier of its name the first time), as BF2's local profiles needed no login.
++	std::string autoLogin;
+ 	bool openspyEmulator = false; // --openspy-emulator: run the local stand-ins of OpenSpy's services (Net/OpenSpyEmulator.h)
+ 	std::vector<std::string> emulatorAccounts; // --emulator-account name:password@soldier[,soldier]
+ 	std::vector<std::string> emulatorCdKeys;   // --emulator-cdkey KEY: the CD-key service takes only these
+@@ -433,6 +441,8 @@ bool parseOptions(int argc, char** argv, Options& options)
+ 			options.login = hasValue && argv[i + 1][0] != '-' && argv[i + 1][0] != '+' ? argv[++i] : "config";
+ 		} else if (arg == "--online") {
+ 			options.online = true;
++		} else if (arg == "--auto-login" && hasValue) {
++			options.autoLogin = argv[++i];
+ 		} else if (arg == "--openspy-emulator") {
+ 			options.openspyEmulator = true;
+ 		} else if (arg == "--emulator-account" && hasValue) {
+@@ -1701,6 +1711,114 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
  	}
  }
  
@@ -382,7 +401,7 @@ index 95f94e6..7c166f6 100644
  void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorld& round, const game::GameLogic& logic,
  	bool scoreboard, bool commanderScreen, std::optional<float> viewHeading, uint32_t insideTitan,
  	const nametags::Nametags::View* rangeView)
-@@ -1727,6 +1840,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
+@@ -1727,6 +1845,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
  		g_playerControlMap =
  			input::ControlMaps::playerMapFor(inVehicle, t && category != t->settings().end() ? category->second : std::string());
  	}
@@ -392,7 +411,51 @@ index 95f94e6..7c166f6 100644
  	// The in-game HUD stays up while dead (the spawn screen is part of it);
  	// the soldier's own items have their own show variables.
  	const bool connected = world.localPlayer() >= 0;
-@@ -5174,7 +5290,25 @@ int runGame(Options& options, Session& session)
+@@ -2526,6 +2647,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
+ 				std::atoi(name.substr(size, file - size - 1).c_str())});
+ 		}
+ 	}
++	// [OpenBF2142 port] Bot games at every size (see the level load): singleplayer and co-op at 32 and
++	// 64 wherever the level has a 16-player bot layer.
++	const size_t found = maps.size();
++	for (size_t i = 0; i < found; ++i) {
++		const dice::hfe::menu::MenuMap map = maps[i];
++		if (map.size != 16 || (map.gameMode != "gpm_sp" && map.gameMode != "gpm_coop")) {
++			continue;
++		}
++		for (const int size : {32, 64}) {
++			const bool listed = std::any_of(maps.begin(), maps.end(), [&](const dice::hfe::menu::MenuMap& m) {
++				return m.level == map.level && m.gameMode == map.gameMode && m.size == size;
++			});
++			if (!listed) {
++				maps.push_back({map.level, map.gameMode, size});
++			}
++		}
++	}
+ 	return maps;
+ }
+ 
+@@ -4572,6 +4710,19 @@ int runGame(Options& options, Session& session)
+ 			session.movies.takeNext();
+ 		}
+ 	}
++	// [OpenBF2142 port] --auto-login: the login a player would make (MenuSignIn.h), offline, once per run;
++	// the menu then opens on its main page. Online play keeps the login page (an account wants its password).
++	static bool autoLoggedIn = false;
++	if (!autoLoggedIn && !options.autoLogin.empty() && !options.online && menu.loaded() && session.menuBindings && !startedGame
++		&& options.level.empty()) {
++		autoLoggedIn = true;
++		if (dice::hfe::menu::signInForDirectStart(menu, *session.menuBindings, options.autoLogin)) {
++			std::printf("logged in as %s (account %s%s)\n", session.menuBindings->soldierName().c_str(),
++				session.menuBindings->accountName().c_str(), session.menuBindings->offlineMode() ? ", offline" : "");
++		} else {
++			std::printf("no automatic login as %s: the menu's login page stays\n", options.autoLogin.c_str());
++		}
++	}
+ 	// The menu before any level: it runs alone until it quits or starts a
+ 	// game (Multiplay.createServer), which then loads like +level.
+ 	if (menu.loaded() && !startedGame && options.level.empty() && (!options.menuScript.empty() || (options.screenshot.empty() && options.view))) {
+@@ -5174,7 +5325,25 @@ int runGame(Options& options, Session& session)
  		// v_arg1 is "host" on the server (a local game hosts) and "client"
  		// otherwise; spawners and control points only exist on the host
  		// (on a server's game they come as its ghosts).
@@ -419,7 +482,7 @@ index 95f94e6..7c166f6 100644
  				"/GamePlayObjects.con").c_str(),
  			{session.client ? "client" : "host"});
  		if (!options.dedicated) {
-@@ -5207,7 +5341,7 @@ int runGame(Options& options, Session& session)
+@@ -5207,7 +5376,7 @@ int runGame(Options& options, Session& session)
  			}
  			run("AI/AIDefaultStrategies.ai");
  			run("AI/AIDefaultStrategiesAdd.ai");
@@ -428,6 +491,186 @@ index 95f94e6..7c166f6 100644
  				"/ai/StrategicAreas.ai";
  			if (files.exists(areas)) {
  				run(areas.c_str());
+diff --git a/src/Net/Fesl.cpp b/src/Net/Fesl.cpp
+index 45f30a6..7c8a1a1 100644
+--- a/src/Net/Fesl.cpp
++++ b/src/Net/Fesl.cpp
+@@ -17,6 +17,11 @@ constexpr size_t kHeaderSize = 12;
+ // The client's id word: 0xC0000000 with the transaction number (servers
+ // answer with 0x80000000 and their own count; OpenSpy reads only TID).
+ constexpr uint32_t kClientRequest = 0xc0000000;
++// [OpenBF2142 port] NovGames' FESL refuses 0xC0 ("Unsupported flags") and takes 0x80 with the number.
++uint32_t clientRequestWord()
++{
++	return onlineConfig().endpoints.feslLegacyTls ? 0x80000000u : kClientRequest;
++}
+ 
+ void put32(std::vector<uint8_t>& out, uint32_t v)
+ {
+@@ -325,6 +330,7 @@ bool FeslClient::connect(const std::string& host, uint16_t port, int timeoutSeco
+ 		return false;
+ 	}
+ 	if (tls) {
++		m_socket.setLegacy(onlineConfig().endpoints.feslLegacyTls);
+ 		m_connected = m_socket.connect(host, port, timeoutSeconds, error);
+ 	} else {
+ 		m_connected = m_plain.connect(host, port, timeoutSeconds);
+@@ -407,7 +413,7 @@ std::optional<FeslMessage> FeslClient::request(uint32_t type, std::vector<std::p
+ 	int timeoutMilliseconds)
+ {
+ 	const uint32_t tid = m_nextTid++;
+-	FeslMessage message {type, kClientRequest | tid, {}};
++	FeslMessage message {type, clientRequestWord() | tid, {}};
+ 	message.fields.emplace_back("TXN", fields.empty() ? std::string() : fields.front().second);
+ 	message.fields.emplace_back("TID", std::to_string(tid));
+ 	for (size_t i = fields.empty() ? 0 : 1; i < fields.size(); ++i) {
+@@ -603,7 +609,7 @@ std::optional<FeslMessage> FeslClient::sendPassword(const std::string& name, int
+ void FeslClient::goodbye()
+ {
+ 	if (m_connected) {
+-		send({kFeslSystem, kClientRequest | m_nextTid++, {{"TXN", "Goodbye"}, {"reason", "GOODBYE_CLIENT_NORMAL"}}});
++		send({kFeslSystem, clientRequestWord() | m_nextTid++, {{"TXN", "Goodbye"}, {"reason", "GOODBYE_CLIENT_NORMAL"}}});
+ 	}
+ 	m_socket.close();
+ 	m_plain.close();
+diff --git a/src/Net/OnlineConfig.cpp b/src/Net/OnlineConfig.cpp
+index e9defa1..09dd4af 100644
+--- a/src/Net/OnlineConfig.cpp
++++ b/src/Net/OnlineConfig.cpp
+@@ -66,6 +66,25 @@ bool parseIpv4(const std::string& host, uint8_t (&octets)[4])
+ 
+ OnlineEndpoints liveEndpoints()
+ {
++	// [OpenBF2142 port] Another account service than OpenSpy (whose BF2142 hosts stopped resolving in
++	// December 2026): NovGames serves EA's FESL on 18300 over TLS 1.0, GameSpy's presence on 29900 and the
++	// master server on 28910, all on one address.
++	const std::string provider = env("BF2142_ONLINE_PROVIDER");
++	if (provider == "novgames" || !env("BF2142_ONLINE_HOST").empty()) {
++		std::string host = env("BF2142_ONLINE_HOST");
++		if (host.empty()) {
++			host = "novgames.ru";
++		}
++		OnlineEndpoints e;
++		e.fesl = {host, 18300};
++		e.feslTls = true;
++		e.feslLegacyTls = true;
++		e.gpcm = {host, 29900};
++		e.master = {host, kMasterPort};
++		e.stella = {host, 80};
++		e.cdkey = {host, 29910};
++		return e;
++	}
+ 	// RendDX9.dll's patches (openspy/bf2142_rendhook Source.cpp): gpcm at
+ 	// 0x00a08b80 -> gpcm.openspy.net, the browser's "%s.ms%d.openspy.net"
+ 	// at 0x009a0208, stella.prod.openspy.net at 0x009645c4; FESL_impl.cpp:
+diff --git a/src/Net/OnlineConfig.h b/src/Net/OnlineConfig.h
+index 965a780..f4ae8be 100644
+--- a/src/Net/OnlineConfig.h
++++ b/src/Net/OnlineConfig.h
+@@ -39,13 +39,18 @@ struct ServiceEndpoint {
+ struct OnlineEndpoints {
+ 	ServiceEndpoint fesl;   // EA's account service
+ 	bool feslTls = true;    // OpenSpy's FESL is TLS; the local emulator plain TCP
++	// [OpenBF2142 port] EA's own FESL as the community services that copy it serve it (NovGames): TLS 1.0
++	// with a 1024-bit self-signed certificate (CN bf2142-pc.fesl.ea.com), which the game never checked.
++	bool feslLegacyTls = false;
+ 	ServiceEndpoint gpcm;   // GameSpy Presence (gpcm.gamespy.com:29900, 0x00729420's connect)
+ 	ServiceEndpoint master; // the server list (stella.ms<N>.<domain>:28910)
+ 	ServiceEndpoint stella; // the stats web service (stella.prod.gamespy.com, HTTP; a server's ValidatePlayer)
+ 	ServiceEndpoint cdkey;  // GameSpy's CD-key service (UDP 29910; servers only)
+ };
+ 
+-// OpenSpy's hosts, what the OpenSpy patch points the game at.
++// OpenSpy's hosts, what the OpenSpy patch points the game at. [OpenBF2142 port] BF2142_ONLINE_PROVIDER
++// picks another service: "novgames" (every service at novgames.ru, or BF2142_ONLINE_HOST, on EA's and
++// GameSpy's own ports, as the NovGames launcher's redirects give the retail game).
+ OnlineEndpoints liveEndpoints();
+ // Every service at `host` (127.0.0.1) on its usual port, FESL plain.
+ OnlineEndpoints localEndpoints(const std::string& host = "127.0.0.1");
+diff --git a/src/Net/ServerBrowser.cpp b/src/Net/ServerBrowser.cpp
+index 35d6298..93099d7 100644
+--- a/src/Net/ServerBrowser.cpp
++++ b/src/Net/ServerBrowser.cpp
+@@ -27,6 +27,7 @@ public:
+ 	Reader(const uint8_t* data, size_t size) : m_data(data), m_size(size) {}
+ 	bool has(size_t n) const { return m_at + n <= m_size; }
+ 	uint8_t byte() { return m_data[m_at++]; }
++	uint8_t peek(size_t ahead) const { return m_data[m_at + ahead]; } // [OpenBF2142 port]
+ 	uint16_t u16()
+ 	{
+ 		const uint16_t v = static_cast<uint16_t>(m_data[m_at] << 8 | m_data[m_at + 1]);
+@@ -172,6 +173,11 @@ std::optional<ServerList> parseListReply(std::vector<uint8_t> reply, const std::
+ 	}
+ 	for (;;) {
+ 		if (!in.has(5)) {
++			// [OpenBF2142 port] NovGames' master server ends its list with the four 0xff bytes alone (and lists
++			// empty 0.0.0.0 entries between the servers, skipped below).
++			if (in.has(4) && in.peek(0) == 0xff && in.peek(1) == 0xff && in.peek(2) == 0xff && in.peek(3) == 0xff) {
++				break;
++			}
+ 			return fail("incomplete");
+ 		}
+ 		ServerEntry server;
+@@ -234,7 +240,9 @@ std::optional<ServerList> parseListReply(std::vector<uint8_t> reply, const std::
+ 				}
+ 			}
+ 		}
+-		list.servers.push_back(std::move(server));
++		if (server.ip != "0.0.0.0") { // [OpenBF2142 port] NovGames' empty entries
++			list.servers.push_back(std::move(server));
++		}
+ 	}
+ 	return list;
+ }
+diff --git a/src/Net/TlsSocket.cpp b/src/Net/TlsSocket.cpp
+index 1f8ff53..a86a834 100644
+--- a/src/Net/TlsSocket.cpp
++++ b/src/Net/TlsSocket.cpp
+@@ -53,11 +53,20 @@ bool TlsSocket::connect(const std::string& host, uint16_t port, int timeoutSecon
+ 	if (!m_state->context) {
+ 		return fail("cannot create a TLS context");
+ 	}
+-	SSL_CTX_set_default_verify_paths(m_state->context);
+-	SSL_CTX_set_verify(m_state->context, SSL_VERIFY_PEER, nullptr);
++	if (m_legacy) {
++		SSL_CTX_set_min_proto_version(m_state->context, TLS1_VERSION);
++		SSL_CTX_set_security_level(m_state->context, 0);
++		SSL_CTX_set_cipher_list(m_state->context, "ALL:@SECLEVEL=0");
++		SSL_CTX_set_verify(m_state->context, SSL_VERIFY_NONE, nullptr);
++	} else {
++		SSL_CTX_set_default_verify_paths(m_state->context);
++		SSL_CTX_set_verify(m_state->context, SSL_VERIFY_PEER, nullptr);
++	}
+ 	m_state->ssl = SSL_new(m_state->context);
+ 	SSL_set_tlsext_host_name(m_state->ssl, host.c_str());
+-	SSL_set1_host(m_state->ssl, host.c_str());
++	if (!m_legacy) {
++		SSL_set1_host(m_state->ssl, host.c_str());
++	}
+ 	SSL_set_fd(m_state->ssl, static_cast<int>(m_state->tcp.native()));
+ 	if (SSL_connect(m_state->ssl) != 1) {
+ 		char text[256];
+diff --git a/src/Net/TlsSocket.h b/src/Net/TlsSocket.h
+index ff54acd..5357c4f 100644
+--- a/src/Net/TlsSocket.h
++++ b/src/Net/TlsSocket.h
+@@ -24,6 +24,8 @@ public:
+ 
+ 	// Connects and completes the handshake; `error` says why not.
+ 	bool connect(const std::string& host, uint16_t port, int timeoutSeconds, std::string* error = nullptr);
++	// [OpenBF2142 port] Accept what EA's own FESL spoke: TLS 1.0 and old keys, the certificate unchecked.
++	void setLegacy(bool legacy) { m_legacy = legacy; }
+ 	bool send(const std::vector<uint8_t>& data);
+ 	// Appends what arrives within `timeoutMilliseconds`: the byte count, 0
+ 	// on a timeout, -1 once the peer has closed or on errors.
+@@ -35,6 +37,7 @@ public:
+ private:
+ 	struct State;
+ 	std::unique_ptr<State> m_state;
++	bool m_legacy = false;
+ };
+ 
+ } // namespace dice::hfe::net
 diff --git a/src/Python/ScriptHost.cpp b/src/Python/ScriptHost.cpp
 index ca3880b..f07934d 100644
 --- a/src/Python/ScriptHost.cpp

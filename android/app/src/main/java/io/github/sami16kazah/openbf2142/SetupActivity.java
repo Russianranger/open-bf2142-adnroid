@@ -268,8 +268,21 @@ public class SetupActivity extends Activity {
         heading(root, "Multiplayer");
         note(root, "LAN games: Multiplayer in the game's menu; phones and PCs on the same Wi-Fi find each other (UDP "
                 + "query port 29900). Players need the same game files and app version.");
-        final CheckBox online = check(root, "Online play: log in to an OpenSpy account in the game's login page (off: "
-                + "offline and LAN; the login page's OK plays offline)", settings.online);
+        note(root, "Online play logs in to an account of the chosen service on the game's login page: create one "
+                + "there with CREATE NEW ACCOUNT (use a password you use nowhere else). NovGames runs BF2142's "
+                + "online services today; OpenSpy's stopped answering in December 2026. Off: offline and LAN, signed "
+                + "in at once as the local player below.");
+        choice(root, "Online play", Settings.ONLINE_NAMES, settings.online, v -> settings.online = v);
+        TextView nameLabel = new TextView(this);
+        nameLabel.setTextColor(Color.WHITE);
+        nameLabel.setText("Local player name (offline and LAN; letters, digits, _ - [ ])");
+        root.addView(nameLabel);
+        final android.widget.EditText nameField = new android.widget.EditText(this);
+        nameField.setText(settings.name);
+        nameField.setTextColor(Color.WHITE);
+        nameField.setSingleLine(true);
+        nameField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        root.addView(nameField);
 
         heading(root, "Log");
         note(root, "For bug reports: " + new File(getExternalFilesDir(null), "openbf2142.log").getAbsolutePath()
@@ -286,7 +299,12 @@ public class SetupActivity extends Activity {
             touch.invertFlight = invertFlight.isChecked();
             touch.save(this);
             settings.allUnlocks = unlocks.isChecked();
-            settings.online = online.isChecked();
+            String typed = nameField.getText().toString().trim();
+            if (!typed.matches("[A-Za-z0-9_\\-\\[\\]]{1,20}")) {
+                Toast.makeText(this, "Player name: 1-20 letters, digits, _ - [ ]", Toast.LENGTH_LONG).show();
+                return;
+            }
+            settings.name = typed;
             settings.save(this);
             setMod(game, mods.length > 0 ? mods[Math.max(0, Math.min(mods.length - 1, modPick[0]))][0] : "bf2142");
             play.setEnabled(false);

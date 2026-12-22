@@ -15,8 +15,10 @@ the 1.51 patch, or an installed 1.51 game).
   bot maps at 16, 32 and 64 players. The game data import reproduces 1.51 exactly (all archives match DICE's
   content fingerprints).
 - APK: builds; the first phone runs are pending (no adb here: the phone's log tells how it went).
-- Not done yet: movies (no Bink decoder on Android), voice chat on Android, online login (OpenSSL is not built
-  in), rendering details that the rewrite itself has not finished.
+- Online: NovGames (see [Online play](#online-play-novgames)); on the PC its server list and its account service's
+  greeting work. Logging in needs an account of your own, not tried yet.
+- Not done yet: movies (no Bink decoder on Android), voice chat on Android, rendering details that the rewrite
+  itself has not finished.
 
 Progress and the reasons behind each change are in [docs/port.md](docs/port.md).
 
@@ -64,7 +66,11 @@ the same game folder, which can be copied over USB to
 - Launcher options: the game or mod (every folder in the game's `mods` with a `mod.desc`), number of bots and bot
   skill, all weapons and unlocks (off: the kits' own weapons), graphics Low / Medium / High (texture size, the
   game's quality presets, the drawing resolution), the drawing resolution itself, touch controls (shown / auto /
-  hidden, look and stick speeds, AIM mode, button size and visibility...), online play.
+  hidden, look and stick speeds, AIM mode, button size and visibility...), online play (Off, NovGames, OpenSpy)
+  and the local player name.
+- No account needed offline: with online play off the game signs in at once as a local account (the launcher's
+  player name, "Player" by default), made with its soldier the first time, and opens on the main menu, like BF2's
+  local profiles.
 - Map sizes: singleplayer and co-op list 16, 32 and 64 players on every map with bots. The retail bot navigation
   covers the 16-player areas, so 32 and 64 play that area with more bots.
 - Touch controls (from the BF2 port): a floating move stick, drag to look, FIRE, AIM, JUMP, CROUCH, RELOAD, ENTER,
@@ -76,6 +82,22 @@ the same game folder, which can be copied over USB to
   `openbf2142.crash-<date>-<time>.log`). The first lines say how the previous run ended (`ApplicationExitInfo`:
   "LOW MEMORY" is Android ending the game). `[crash]` backtraces are symbolised against `out/android/symbols`
   (`eu-addr2line -e out/android/symbols/libmain.so <offset>`).
+
+## Online play (NovGames)
+
+GameSpy and EA ran BF2142's online services; community services run copies of them. OpenSpy's BF2142 hosts
+(fesl/gpcm.openspy.net) stopped resolving in December 2026, so the launcher's "Online play" offers
+[NovGames](https://2142.novgames.ru/) (the default for online) and OpenSpy.
+
+- NovGames serves EA's account service (FESL) on novgames.ru:18300 over TLS 1.0 with a self-signed certificate,
+  GameSpy's presence on 29900 and the master server on 28910, as the NovGames launcher's redirects give the
+  retail game. The engine talks to them directly (`BF2142_ONLINE_PROVIDER=novgames`; `BF2142_ONLINE_HOST` names
+  another host serving the same). Two differences from OpenSpy needed changes: NovGames' FESL refuses the request
+  word 0xC0 and takes 0x80, and its server list ends with the four 0xff bytes alone.
+- Account: on the game's login page, CREATE NEW ACCOUNT (or NovGames' website), then log in with it. Use a
+  password you use nowhere else: these services store it as they get it.
+- PC check: `bf2142 --game <folder> --online --servers` lists NovGames' servers, `--fesl` shows its greeting
+  (with `BF2142_ONLINE_PROVIDER=novgames`).
 
 ## Building
 
@@ -104,3 +126,7 @@ a PC.
 Third-party parts: Battlefield-2142-Decomp states that its code carries no restrictions; unshield and rtptool
 (whose format notes the RTPatch applier follows) are MIT; SDL3 is zlib; OpenAL Soft is LGPL-2.1 (linked
 dynamically); CPython is PSF. Battlefield 2142 and its data belong to their owners.
+
+---
+
+Contribution by sami16kazah

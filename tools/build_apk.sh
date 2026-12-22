@@ -24,6 +24,7 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
   cmake -S engine -B /w/out/android/engine $A -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
       -DCMAKE_FIND_ROOT_PATH="$P;$PY" -DSDL3_DIR=$P/lib/cmake/SDL3 -DCMAKE_PROGRAM_PATH=$H/bin \
       -DBF2142_PYTHON_ROOT=$PY -DBF2142_ANDROID_SOURCES=/w/android/jni/AndroidMain.cpp -DBF2142_MOVIES=OFF \
+      -DOPENSSL_ROOT_DIR=$PY -DOPENSSL_USE_STATIC_LIBS=FALSE \
       > /w/out/android/engine-configure.log 2>&1 || { tail -30 /w/out/android/engine-configure.log; exit 1; }
   cmake --build /w/out/android/engine --target bf2142 -j $J -- -k 0 > /w/out/android/engine-build.log 2>&1 \
       || { grep -nE "FAILED|error:|undefined (symbol|reference)" /w/out/android/engine-build.log | head -60; exit 1; }
@@ -35,7 +36,9 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
   [ "$STAGE" = native ] && exit 0
   L=/w/out/android/jniLibs/arm64-v8a; S=/w/out/android/symbols; rm -rf $L; mkdir -p $L $S
   STRIP=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
+  # OpenSSL from the CPython package (TLS for the account service): libssl and libcrypto by their sonames
   for lib in $P/lib/libSDL3.so $P/lib/libopenal.so $PY/lib/libpython3.14.so /w/out/android/engine/src/Main/libmain.so \
+             $PY/lib/libssl_python.so $PY/lib/libcrypto_python.so \
              /w/out/android/import/libbf2142import.so \
              $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so; do
     cp "$lib" $S/; $STRIP --strip-unneeded -o $L/$(basename "$lib") "$lib"

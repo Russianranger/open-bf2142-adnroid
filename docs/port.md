@@ -56,6 +56,14 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
 - Bot games at every size: a missing gpm_sp / gpm_coop layer at 32 or 64 plays the 16-player one;
   `MapSizes.java` / `tools/map_sizes.py` list those sizes in the levels' `.desc` (the archives stay untouched).
 - `BF2142_UNLOCKS=0`: human players do not own every unlock.
+- `--auto-login <name>`: the menu signs in offline at once as a local account (MenuSignIn's direct-start login),
+  made with a soldier of its name the first time; online play keeps the login page.
+- Online through NovGames (`BF2142_ONLINE_PROVIDER=novgames`): all services at novgames.ru on EA's and
+  GameSpy's ports; FESL over TLS 1.0 / AES128-SHA / 1024-bit self-signed (TlsSocket's legacy mode: security
+  level 0, no verification); the FESL request word 0x80 instead of 0xC0 (NovGames answers 0xC0 with errorCode
+  21 "Unsupported flags"); its master server's list ends with ff ff ff ff without a flags byte and carries empty
+  0.0.0.0 entries. OpenSSL on Android comes from CPython's package (libssl_python.so, libcrypto_python.so).
+- Singleplayer and co-op list 32 and 64 beside 16 (scanMenuMaps, from the levels' server.zip layers).
 
 ## Phone notes (to be confirmed on the A25)
 

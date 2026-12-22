@@ -52,7 +52,15 @@ public class GameActivity extends SDLActivity {
             args.add("+modPath");
             args.add("mods/" + mod);
         }
-        if (!Settings.load(this).online) args.add("--offline");
+        Settings settings = Settings.load(this);
+        if (settings.online == Settings.ONLINE_OFF) {
+            // offline: the menu signs in at once as the local account (made with its soldier the first time)
+            args.add("--offline");
+            args.add("--auto-login");
+            args.add(settings.name);
+        } else {
+            args.add("--online");
+        }
         if (!Settings.load(this).movies) args.add("--no-movies");
         return args.toArray(new String[0]);
     }
@@ -75,6 +83,8 @@ public class GameActivity extends SDLActivity {
             // the size the frame is drawn at before it is scaled to the screen
             Os.setenv("BF2142_TEXTURE_SKIP", Integer.toString(Graphics.textureSkip(settings.graphics)), true);
             Os.setenv("BF2142_RENDER_SCALE", Graphics.renderScale(settings.graphics, settings.renderScale), true);
+            // online play: the account service (the engine's own default is OpenSpy)
+            Os.setenv("BF2142_ONLINE_PROVIDER", settings.online == Settings.ONLINE_NOVGAMES ? "novgames" : "openspy", true);
             // the launcher's "All weapons and unlocks" (the engine gives every human all unlocks unless 0)
             Os.setenv("BF2142_UNLOCKS", settings.allUnlocks ? "1" : "0", true);
             Graphics.applyToProfiles(home, settings.graphics);
@@ -118,7 +128,7 @@ public class GameActivity extends SDLActivity {
             nativeLog("[android] build " + SetupActivity.buildName(this) + ", Android " + android.os.Build.VERSION.RELEASE
                     + ", " + android.os.Build.MODEL + ", RAM " + (mem.totalMem >> 20) + " MB (" + (mem.availMem >> 20)
                     + " MB free), graphics " + Graphics.NAMES[s.graphics] + ", bots " + s.bots + " skill " + s.botSkill
-                    + "%, mod " + SetupActivity.mod(SetupActivity.gameDir(this)));
+                    + "%, mod " + SetupActivity.mod(SetupActivity.gameDir(this)) + ", online " + Settings.ONLINE_NAMES[s.online]);
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 List<android.app.ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(null, 0, 1);
                 if (!exits.isEmpty()) {
