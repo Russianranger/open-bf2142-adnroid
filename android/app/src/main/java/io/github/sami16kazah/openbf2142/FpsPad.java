@@ -260,8 +260,11 @@ public class FpsPad extends View {
 
     // the controls: menus, HUD screens, the play layout (top bar, right cluster, pocket, left thumb), each with its
     // name in touch-layout.txt (TouchLayout.CONTROLS)
-    private final Btn mEsc = new Btn("m.esc", G_MENU, 0.065f, 0.09f, false),
-            mKeys = new Btn("m.keys", G_MENU, 0.935f, 0.09f, false);
+    // BF2142's menus fill the screen's width (BF2's were a centred 4:3 box): ESC and KEYS sit low on the left,
+    // under the menu's left column, where its pages have nothing to tap (at the top they lay over BFHQ,
+    // MULTIPLAY and the close button)
+    private final Btn mEsc = new Btn("m.esc", G_MENU, 0.06f, 0.62f, false),
+            mKeys = new Btn("m.keys", G_MENU, 0.06f, 0.80f, false);
     private final Btn hEsc = new Btn("h.esc", G_HUD, 0.065f, 0.10f, false),
             hYes = new Btn("h.yes", G_HUD, 0.065f, 0.30f, false), hNo = new Btn("h.no", G_HUD, 0.065f, 0.44f, false),
             hKeys = new Btn("h.keys", G_HUD, 0.065f, 0.58f, false),

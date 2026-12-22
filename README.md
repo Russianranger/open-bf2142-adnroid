@@ -71,8 +71,10 @@ the same game folder, which can be copied over USB to
 - No account needed offline: with online play off the game signs in at once as a local account (the launcher's
   player name, "Player" by default), made with its soldier the first time, and opens on the main menu, like BF2's
   local profiles.
-- Map sizes: singleplayer and co-op list 16, 32 and 64 players on every map with bots. The retail bot navigation
-  covers the 16-player areas, so 32 and 64 play that area with more bots.
+- Map sizes: singleplayer and co-op list 16, 32 and 64 players on every map with bots, and the launcher's number of
+  bots is used for every game the menu starts. DICE's bot navigation covers only each map's 16-player area (on
+  the 32/64 conquest layouts bots stand at their bases), so 32 and 64 play the 16-player bot layer with the
+  conquest layout's whole combat area added: the whole map is open to you, and the bots fight in the middle.
 - Touch controls (from the BF2 port): a floating move stick, drag to look, FIRE, AIM, JUMP, CROUCH, RELOAD, ENTER,
   weapon slots, vehicle sticks, MORE for every other key, EDIT HUD to move and resize controls. In menus a tap
   is a click and KEYS opens the keyboard. Gamepads, mice and keyboards work too.

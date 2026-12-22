@@ -221,9 +221,10 @@ public class SetupActivity extends Activity {
 
         heading(root, "Bots");
         note(root, "Bots fight in Singleplayer and in Multiplayer > Create Game with game mode Co-op, at 16, 32 and 64 "
-                + "players. The retail maps with bot navigation are Cerbere Landing, Fall of Berlin, Suez Canal, Verdun "
-                + "and Belgrade; it covers their 16-player areas, so 32 and 64 put more bots there. Many bots slow the "
-                + "phone down.");
+                + "players; the number below is used for every such game. The retail maps with bot navigation are "
+                + "Cerbere Landing, Fall of Berlin, Suez Canal, Verdun and Belgrade. DICE's bot navigation covers their "
+                + "16-player area: at 32 and 64 the whole map is open to you and the bots fight in that area. Many bots "
+                + "slow the phone down.");
         slider(root, "Number of bots", 0, 63, settings.bots, v -> settings.bots = v);
         slider(root, "Bot skill (%)", 0, 100, settings.botSkill, v -> settings.botSkill = v);
         final CheckBox unlocks = check(root, "All weapons and unlocks (off: the kits' own weapons; no stats server ranks you up)", settings.allUnlocks);

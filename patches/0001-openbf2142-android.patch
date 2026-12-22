@@ -174,6 +174,179 @@ index 008d332..292c0e0 100644
  target_compile_definitions(bf2142 PRIVATE BF2142_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
  target_link_libraries(bf2142 PRIVATE Console IO World Geometry Terrain Scene GameSound Game Animation Effects Stats Physics Hud Input Net SwfPlayer Voip VoipMenu Movie Platform)
  if(TARGET Render)
+diff --git a/src/Main/MenuBindings.cpp b/src/Main/MenuBindings.cpp
+index 23e0293..6af6eab 100644
+--- a/src/Main/MenuBindings.cpp
++++ b/src/Main/MenuBindings.cpp
+@@ -3254,6 +3254,17 @@ GameSetup MenuBindings::gameSetup() const
+ 	if (m_singleplayStarting && singleplayBotCount && singleplayBotCount()) {
+ 		setup.playerTarget = singleplayPlayers();
+ 	}
++	// [OpenBF2142 port] The launcher's bots (BF2142_BOTS, BF2142_BOT_SKILL in per cent): every game the
++	// menu starts (singleplayer, co-op) gets that many bots besides the players, whatever the page set.
++	if (const char* bots = std::getenv("BF2142_BOTS")) {
++		setup.bots = std::clamp(std::atoi(bots), 0, 63);
++		setup.botsIncludeHumans = false;
++		setup.playerTarget = 0;
++		setup.maxPlayers = std::max(setup.maxPlayers, setup.bots + 1);
++	}
++	if (const char* skill = std::getenv("BF2142_BOT_SKILL")) {
++		setup.botSkill = std::clamp(static_cast<float>(std::atof(skill)) / 100.0f, 0.0f, 1.0f);
++	}
+ 	return setup;
+ }
+ 
+diff --git a/src/Main/PortBotAreas.h b/src/Main/PortBotAreas.h
+new file mode 100644
+index 0000000..af21500
+--- /dev/null
++++ b/src/Main/PortBotAreas.h
+@@ -0,0 +1,81 @@
++// [OpenBF2142 port] Bot games at 32 and 64 players (main.cpp, "Bot games at every size"): the level's 16-player
++// bot layer (its control points, spawns and bot areas, which DICE's bot navigation covers) with the combat areas
++// of the conquest layout of the chosen size added, so the player can use the whole map. The bot layer's own
++// areas stay (the bots' path finding uses them: usedByPathFinding); the added ones are put on every layer
++// (7), as the bot layer's are, since the big layouts' sit on their own layer. Not part of the original game.
++#pragma once
++
++#include <cctype>
++#include <sstream>
++#include <string>
++
++namespace dice::hfe::port {
++
++inline bool combatAreaLine(const std::string& line)
++{
++	const size_t at = line.find_first_not_of(" \t");
++	if (at == std::string::npos) {
++		return false;
++	}
++	const auto starts = [&](const std::string& p) {
++		if (line.size() - at < p.size()) {
++			return false;
++		}
++		for (size_t i = 0; i < p.size(); ++i) {
++			if (std::tolower(static_cast<unsigned char>(line[at + i])) != std::tolower(static_cast<unsigned char>(p[i]))) {
++				return false;
++			}
++		}
++		return true;
++	};
++	return starts("CombatArea.") || starts("CombatAreaManager.");
++}
++
++// `small` (a GamePlayObjects.con) with the combat areas of `big` added after its own.
++inline std::string withCombatArea(const std::string& small, const std::string& big)
++{
++	std::string area;
++	{
++		std::istringstream in(big);
++		std::string line;
++		while (std::getline(in, line)) {
++			if (!combatAreaLine(line)) {
++				continue;
++			}
++			std::string lower = line;
++			for (char& c : lower) {
++				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++			}
++			if (lower.find("combatareamanager.") != std::string::npos || lower.find("usedbypathfinding") != std::string::npos) {
++				continue;
++			}
++			if (lower.find("combatarea.layer") != std::string::npos) {
++				area += "CombatArea.layer 7\n";
++				continue;
++			}
++			area += line + "\n";
++		}
++	}
++	if (area.empty()) {
++		return small;
++	}
++	std::string out;
++	std::istringstream in(small);
++	std::string line;
++	bool inArea = false, placed = false;
++	while (std::getline(in, line)) {
++		const bool areaLine = combatAreaLine(line);
++		if (inArea && !areaLine && !placed) {
++			out += area; // right after the bot layer's own areas
++			placed = true;
++		}
++		inArea = areaLine;
++		out += line + "\n";
++	}
++	if (!placed) {
++		out += area;
++	}
++	return out;
++}
++
++} // namespace dice::hfe::port
+diff --git a/src/Main/SettingsObjects.cpp b/src/Main/SettingsObjects.cpp
+index ad9e518..315af44 100644
+--- a/src/Main/SettingsObjects.cpp
++++ b/src/Main/SettingsObjects.cpp
+@@ -9,6 +9,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <limits>
++#include <map>
+ #include <sstream>
+ 
+ namespace dice::hfe::menu {
+@@ -338,14 +339,40 @@ std::string writeFields(const SettingsObjects& self, const Field (&fields)[N],
+ 	return out;
+ }
+ 
++// [OpenBF2142 port] Other defaults for a new profile (the launcher's graphics and bots on a phone):
++// BF2142_SETTINGS_DEFAULTS="VideoSettings.setTerrainQuality 1;VideoSettings.setUseBloom 0;...".
++const std::map<std::string, std::string>& portDefaults()
++{
++	static const std::map<std::string, std::string> values = [] {
++		std::map<std::string, std::string> out;
++		const char* text = std::getenv("BF2142_SETTINGS_DEFAULTS");
++		std::istringstream in(text ? text : "");
++		std::string item;
++		while (std::getline(in, item, ';')) {
++			const size_t space = item.find(' ');
++			if (space != std::string::npos) {
++				out[item.substr(0, space)] = item.substr(space + 1);
++			}
++		}
++		return out;
++	}();
++	return values;
++}
++
++const char* fallbackOf(const Field& field)
++{
++	const auto it = portDefaults().find(field.method);
++	return it != portDefaults().end() ? it->second.c_str() : field.fallback;
++}
++
+ } // namespace
+ 
+ SettingsObjects::SettingsObjects()
+ {
+ 	const auto defaults = [this](const auto& fields) {
+ 		for (const Field& field : fields) {
+-			if (!field.list && *field.fallback) {
+-				m_values[keyOf(field.method)] = field.fallback;
++			if (!field.list && *fallbackOf(field)) {
++				m_values[keyOf(field.method)] = fallbackOf(field);
+ 			} else if (!field.list) {
+ 				m_values[keyOf(field.method)] = "";
+ 			}
+@@ -369,7 +396,7 @@ void SettingsObjects::resetProfile()
+ 			if (field.list) {
+ 				m_lists.erase(keyOf(field.method));
+ 			} else {
+-				m_values[keyOf(field.method)] = field.fallback;
++				m_values[keyOf(field.method)] = fallbackOf(field);
+ 			}
+ 		}
+ 	};
 diff --git a/src/Main/Viewer.cpp b/src/Main/Viewer.cpp
 index a92fab6..47dc7a0 100644
 --- a/src/Main/Viewer.cpp
@@ -252,10 +425,10 @@ index a92fab6..47dc7a0 100644
  				Stats::Scope timed(Stats::Submit);
  				SDL_SubmitGPUCommandBuffer(commands);
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..418384a 100644
+index 95f94e6..77bb642 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
-@@ -161,6 +161,11 @@
+@@ -161,6 +161,12 @@
  #include <fstream>
  #include <map>
  #include <set>
@@ -264,10 +437,11 @@ index 95f94e6..418384a 100644
 +#if defined(__ANDROID__)
 +#include "AndroidState.h"
 +#endif
++#include "PortBotAreas.h"
  #include <sstream>
  #include <string>
  #include <vector>
-@@ -274,6 +279,9 @@ struct Options {
+@@ -274,6 +280,9 @@ struct Options {
  	std::string menuScript;      // --menu-script "wait:12 click:x,y type:text ...": drive the menu headless
  	std::string login;           // --login [name:password[@soldier]]: log in (FESL, then GameSpy Presence); bare: the configured credentials
  	bool online = false;         // --online: the live services (OpenSpy); without it only this machine (Net/OnlineConfig.h)
@@ -277,7 +451,7 @@ index 95f94e6..418384a 100644
  	bool openspyEmulator = false; // --openspy-emulator: run the local stand-ins of OpenSpy's services (Net/OpenSpyEmulator.h)
  	std::vector<std::string> emulatorAccounts; // --emulator-account name:password@soldier[,soldier]
  	std::vector<std::string> emulatorCdKeys;   // --emulator-cdkey KEY: the CD-key service takes only these
-@@ -433,6 +441,8 @@ bool parseOptions(int argc, char** argv, Options& options)
+@@ -433,6 +442,8 @@ bool parseOptions(int argc, char** argv, Options& options)
  			options.login = hasValue && argv[i + 1][0] != '-' && argv[i + 1][0] != '+' ? argv[++i] : "config";
  		} else if (arg == "--online") {
  			options.online = true;
@@ -286,7 +460,7 @@ index 95f94e6..418384a 100644
  		} else if (arg == "--openspy-emulator") {
  			options.openspyEmulator = true;
  		} else if (arg == "--emulator-account" && hasValue) {
-@@ -1701,6 +1711,114 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
+@@ -1701,6 +1712,128 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
  	}
  }
  
@@ -354,6 +528,20 @@ index 95f94e6..418384a 100644
 +			}
 +		}
 +		player |= category << 24;
++		// E does something: in a vehicle it leaves (EXIT, EJECT); on foot a vehicle with a free seat is near
++		// (8 m to its middle; the touch controls' ENTER). F cycles a seat's weapons when it has more than one.
++		if (vehicle) {
++			player |= 1u << 13;
++			if (world.seatGroupWeapon(0).weapon && world.seatGroupWeapon(1).weapon) player |= 1u << 12;
++		} else if (onFoot) {
++			for (const auto& v : world.vehicleList()) {
++				const float dx = v.position.x - me.position.x, dy = v.position.y - me.position.y, dz = v.position.z - me.position.z;
++				if (v.freeSeats > 0 && v.working && dx * dx + dy * dy + dz * dz < 64.0f) {
++					player |= 1u << 13;
++					break;
++				}
++			}
++		}
 +		if (onFoot) {
 +			const host::HudWorld::Weapon held = world.heldWeapon();
 +			if (held.weapon) {
@@ -401,7 +589,7 @@ index 95f94e6..418384a 100644
  void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorld& round, const game::GameLogic& logic,
  	bool scoreboard, bool commanderScreen, std::optional<float> viewHeading, uint32_t insideTitan,
  	const nametags::Nametags::View* rangeView)
-@@ -1727,6 +1845,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
+@@ -1727,6 +1860,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
  		g_playerControlMap =
  			input::ControlMaps::playerMapFor(inVehicle, t && category != t->settings().end() ? category->second : std::string());
  	}
@@ -411,7 +599,7 @@ index 95f94e6..418384a 100644
  	// The in-game HUD stays up while dead (the spawn screen is part of it);
  	// the soldier's own items have their own show variables.
  	const bool connected = world.localPlayer() >= 0;
-@@ -2526,6 +2647,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
+@@ -2526,6 +2662,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
  				std::atoi(name.substr(size, file - size - 1).c_str())});
  		}
  	}
@@ -435,7 +623,7 @@ index 95f94e6..418384a 100644
  	return maps;
  }
  
-@@ -4572,6 +4710,19 @@ int runGame(Options& options, Session& session)
+@@ -4572,6 +4725,19 @@ int runGame(Options& options, Session& session)
  			session.movies.takeNext();
  		}
  	}
@@ -455,39 +643,60 @@ index 95f94e6..418384a 100644
  	// The menu before any level: it runs alone until it quits or starts a
  	// game (Multiplay.createServer), which then loads like +level.
  	if (menu.loaded() && !startedGame && options.level.empty() && (!options.menuScript.empty() || (options.screenshot.empty() && options.view))) {
-@@ -5174,7 +5325,25 @@ int runGame(Options& options, Session& session)
+@@ -5174,9 +5340,44 @@ int runGame(Options& options, Session& session)
  		// v_arg1 is "host" on the server (a local game hosts) and "client"
  		// otherwise; spawners and control points only exist on the host
  		// (on a server's game they come as its ghosts).
 -		run((levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(options.mapSize) +
+-				"/GamePlayObjects.con").c_str(),
+-			{session.client ? "client" : "host"});
 +		// [OpenBF2142 port] Bot games at every size: the retail levels ship their singleplayer and co-op
-+		// layers at 16 players only (the bots' navigation covers that area), and the launcher lists 32 and
-+		// 64 too (their Info/<level>.desc); such a game plays the largest smaller bot layer, with more bots.
++		// layers at 16 players only, and DICE's bot navigation covers only that part of the map (on the 32
++		// and 64-player conquest layouts bots stand at their bases). A 32 or 64 game of those modes plays the
++		// largest smaller bot layer, with more bots, and the playable area (combat area) of the level's
++		// conquest layout of the chosen size, so the whole map is open.
++		const std::string layerMode = options.gameMode;
 +		int layerSize = options.mapSize;
-+		if (options.gameMode == "gpm_sp" || options.gameMode == "gpm_coop") {
-+			const auto layer = [&](int size) {
-+				return levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(size) + "/GamePlayObjects.con";
-+			};
-+			if (!files.exists(layer(layerSize))) {
-+				for (const int size : {64, 48, 32, 16}) {
-+					if (size < layerSize && files.exists(layer(size))) {
-+						std::printf("[level] %s %d plays the %d-player bot layer\n", options.gameMode.c_str(), options.mapSize, size);
-+						layerSize = size;
-+						break;
-+					}
++		std::string bigLayout;
++		const auto layer = [&](const std::string& mode, int size) {
++			return levelPath + "GameModes/" + mode + "/" + std::to_string(size) + "/GamePlayObjects.con";
++		};
++		if ((options.gameMode == "gpm_sp" || options.gameMode == "gpm_coop") && !files.exists(layer(layerMode, layerSize))) {
++			for (const int size : {64, 48, 32, 16}) {
++				if (size < layerSize && files.exists(layer(layerMode, size))) {
++					layerSize = size;
++					break;
 +				}
 +			}
++			for (const int size : {64, 48, 32}) {
++				// the largest conquest layout up to the chosen size (Belgrade's 64: its 32)
++				if (size <= options.mapSize && size > layerSize && files.exists(layer("gpm_cq", size))) {
++					bigLayout = layer("gpm_cq", size);
++					break;
++				}
++			}
++			std::printf("[level] %s %d plays the %d-player bot layer%s\n", options.gameMode.c_str(), options.mapSize, layerSize,
++				bigLayout.empty() ? "" : " in the conquest layout's whole combat area");
 +		}
-+		run((levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(layerSize) +
- 				"/GamePlayObjects.con").c_str(),
- 			{session.client ? "client" : "host"});
++		std::string layoutPath = layer(layerMode, layerSize);
++		if (!bigLayout.empty()) {
++			std::string small, big;
++			if (files.readText(layoutPath, small) && files.readText(bigLayout, big)) {
++				const std::string merged = dice::hfe::port::withCombatArea(small, big);
++				layoutPath = layer(options.gameMode, options.mapSize);
++				files.addMemoryFile(layoutPath, std::vector<uint8_t>(merged.begin(), merged.end()));
++			}
++		}
++		run(layoutPath.c_str(), {session.client ? "client" : "host"});
  		if (!options.dedicated) {
-@@ -5207,7 +5376,7 @@ int runGame(Options& options, Session& session)
+ 			// The level loaded (the sound manager's event 5/3, 0x007fb6c0):
+ 			// Sound/GameSounds.con's S_Game_* sounds (0x007fbb90), then
+@@ -5207,7 +5408,7 @@ int runGame(Options& options, Session& session)
  			}
  			run("AI/AIDefaultStrategies.ai");
  			run("AI/AIDefaultStrategiesAdd.ai");
 -			const std::string areas = levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(options.mapSize) +
-+			const std::string areas = levelPath + "GameModes/" + options.gameMode + "/" + std::to_string(layerSize) +
++			const std::string areas = levelPath + "GameModes/" + layerMode + "/" + std::to_string(layerSize) +
  				"/ai/StrategicAreas.ai";
  			if (files.exists(areas)) {
  				run(areas.c_str());

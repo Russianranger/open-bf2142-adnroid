@@ -53,8 +53,19 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
 - `BF2142_PYTHON_HOME`: Python's home (the app unpacks the standard library into its files).
 - Touch controls: `publishAndroidState` (main.cpp) publishes the player, weapon, seat and context words in the
   BF2 port's layouts, so its FpsPad works unchanged.
-- Bot games at every size: a missing gpm_sp / gpm_coop layer at 32 or 64 plays the 16-player one;
-  `MapSizes.java` / `tools/map_sizes.py` list those sizes in the levels' `.desc` (the archives stay untouched).
+- Bot games at every size: a missing gpm_sp / gpm_coop layer at 32 or 64 plays the 16-player one with the
+  combat areas of the largest conquest layout up to that size added (PortBotAreas.h; on every layer, 7). Tried
+  first: the conquest layout itself with bot areas made from its control points; DICE's navigation covers only
+  the 16-player area, so most bots stood at their bases (Verdun 64, 40 bots: 5 kills in 4 minutes, against 18 in
+  3 with the bot layer). `MapSizes.java` / `tools/map_sizes.py` list the sizes in the levels' `.desc`, and the
+  menu's map scan lists them (the archives stay untouched).
+- `BF2142_BOTS` / `BF2142_BOT_SKILL`: the launcher's bots for every game the menu starts (the singleplayer page
+  sets 16 itself). `BF2142_SETTINGS_DEFAULTS`: the launcher's graphics as the defaults of a profile made in game.
+- The Android keyboard: SDL shows it whenever text input starts, and the engine starts text input whenever a
+  menu is up, so it covered every menu; `SDL_HINT_ENABLE_SCREEN_KEYBOARD` 0, KEYS opens it.
+- Touch state: E (ENTER near a vehicle with a free seat, EXIT in a seat) and F (a seat with more than one weapon)
+  are published, else the touch controls never showed ENTER and EXIT. The menu's ESC and KEYS moved low on the
+  left (BF2142's menus fill the width; at the top they lay over BFHQ, MULTIPLAY and the close button).
 - `BF2142_UNLOCKS=0`: human players do not own every unlock.
 - `--auto-login <name>`: the menu signs in offline at once as a local account (MenuSignIn's direct-start login),
   made with a soldier of its name the first time; online play keeps the login page.

@@ -138,6 +138,9 @@ int SDL_main(int argc, char* argv[])
     fprintf(stderr, "[android] starting:");
     for (int i = 0; i < argc; ++i) fprintf(stderr, " %s", argv[i]);
     fprintf(stderr, "\n");
+    // The engine starts SDL's text input whenever a menu is up (Viewer.cpp), which on a phone would put the
+    // Android keyboard over every menu: the keyboard opens only from the touch controls' KEYS.
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
     const int result = bf2142_main(argc, argv);
     fprintf(stderr, "[android] the game ended (%d)\n", result);
     fflush(stdout);

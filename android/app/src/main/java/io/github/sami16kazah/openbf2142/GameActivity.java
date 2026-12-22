@@ -88,7 +88,14 @@ public class GameActivity extends SDLActivity {
             // the launcher's "All weapons and unlocks" (the engine gives every human all unlocks unless 0)
             Os.setenv("BF2142_UNLOCKS", settings.allUnlocks ? "1" : "0", true);
             Graphics.applyToProfiles(home, settings.graphics);
+            Os.setenv("BF2142_SETTINGS_DEFAULTS", Graphics.profileDefaults(settings.graphics) + ";GeneralSettings.setMaxBots "
+                    + settings.bots + ";GeneralSettings.setMaxBotsIncludeHumans 0", true);
             BotSettings.applyToProfiles(home, settings.bots, settings.botSkill);
+            // the launcher's bots for every game the menu starts (the singleplayer page's own count stays 16)
+            Os.setenv("BF2142_BOTS", Integer.toString(settings.bots), true);
+            Os.setenv("BF2142_BOT_SKILL", Integer.toString(settings.botSkill), true);
+            // frame timings in the log every 10 s (the phone's speed, for bug reports)
+            Os.setenv("BF2142_FRAME_STATS", "10", true);
         } catch (Exception ignored) {
         }
         super.onCreate(state);
