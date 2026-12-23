@@ -60,7 +60,7 @@ public class FpsPad extends View {
     /** The mode a control belongs to. */
     private static final int G_MENU = 0, G_HUD = 1, G_PLAY = 2;
     /** What a finger is: nothing, a control, the left stick, a zone touch, the HUD pointer, a MORE cell. */
-    private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5;
+    private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5, T_SCORE = 6;
     /** What a finger's movement does. */
     private static final int D_NONE = 0, D_LOOK = 1, D_AIM = 2, D_FLIGHT = 3, D_ROSE = 4, D_CAM = 5;
     /** The left stick's key maps. */
@@ -190,6 +190,7 @@ public class FpsPad extends View {
         int act, key;             // that control's action and key at the touch-down
         float x0, y0, x, y, lx, ly, ax, ay;   // down point, now, previous move, stick anchor
         float travel;             // the farthest it moved from the down point
+        float scrollY;            // T_SCORE: where the last wheel step was sent
         long t0, holdUntil;
         boolean stale;            // the situation changed under it: its lift does nothing more
         boolean done;             // its hold action happened (exit, fan, seat chips, prone)
@@ -1739,12 +1740,12 @@ public class FpsPad extends View {
         if (mode == MODE_HUD) {
             Btn b = hit(x, y);
             if (b != null) buttonDown(t, b);
-            else if (scoreLatched) scoreUp();            // the touch that ends SCORE is eaten, as in play
+            else if (scoreLatched) scoreDown(t);         // a swipe scrolls the scoreboard, a tap ends it
             else if (hudTrack == null && hudBtn == 0) hudPointDown(t);   // one pointer at a time
             return;
         }
         if (scoreLatched) {
-            scoreUp();                                   // the touch that ends SCORE is eaten
+            scoreDown(t);                                // a swipe scrolls the scoreboard, a tap ends it
             return;
         }
         if (drawerOpen) {
@@ -1798,6 +1799,9 @@ public class FpsPad extends View {
             case T_POINT:
                 hudPointMove(t);
                 break;
+            case T_SCORE:
+                scoreSwipe(t);
+                break;
             case T_BUTTON:
                 if (!t.stale && !t.passed && (t.act == A_ENTER || t.act == A_ON_LIFT) && t.travel >= TAP_MOVE * h) {
                     passThrough(t);
@@ -1828,6 +1832,9 @@ public class FpsPad extends View {
                 break;
             case T_POINT:
                 hudPointUp(t);
+                break;
+            case T_SCORE:
+                if (t.travel < TAP_MOVE * h) scoreUp();  // a tap (no swipe) ends SCORE; the touch is eaten
                 break;
             case T_ZONE:
                 // a still, quick touch on BF2's minimap also opens the big map
@@ -2270,6 +2277,26 @@ public class FpsPad extends View {
             Btn b = hit(t.x, t.y);
             if (b != null) buttonDown(t, b);
             else zoneDown(t);
+        }
+    }
+
+    /** A finger on the open scoreboard: it scrolls the teams' lists while it slides (BF2142 lists only the
+     *  first rows that fit; the engine scrolls them on the wheel), and ends SCORE if it lifts without sliding. */
+    private void scoreDown(Track t) {
+        t.kind = T_SCORE;
+        t.scrollY = t.y;
+    }
+
+    private void scoreSwipe(Track t) {
+        float step = 0.04f * h;                          // about a scoreboard row
+        // finger up: the list moves up, its lower rows come in (a wheel step down)
+        while (t.y - t.scrollY <= -step) {
+            GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, -1, false);
+            t.scrollY -= step;
+        }
+        while (t.y - t.scrollY >= step) {
+            GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, 1, false);
+            t.scrollY += step;
         }
     }
 

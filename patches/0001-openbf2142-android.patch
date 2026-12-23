@@ -468,10 +468,53 @@ index 0000000..3e4b3b3
 +
 +} // namespace dice::hfe::port
 diff --git a/src/Hud/Hud.cpp b/src/Hud/Hud.cpp
-index 5fea888..172efbc 100644
+index 5fea888..1fb59bd 100644
 --- a/src/Hud/Hud.cpp
 +++ b/src/Hud/Hud.cpp
-@@ -1572,7 +1572,35 @@ int HudManager::mapMarkerAt(float x, float y) const
+@@ -491,6 +491,7 @@ std::vector<HudQuad> HudManager::frame(float seconds)
+ 	std::vector<HudQuad> quads;
+ 	m_buttonHits.clear();
+ 	m_listHits.clear();
++	m_listFit.clear();
+ 	m_mouseOverHits.clear();
+ 	// A hidden mini-map (the commander's collapsed tab) takes no clicks.
+ 	m_miniMapView.drawn = false;
+@@ -1319,7 +1320,15 @@ void HudManager::drawList(const Node& node, float x, float y, const float color[
+ 	int shown = 0;
+ 	float rowY = y + top + node.rowSpacing;
+ 	const float lastRow = y + h - bottom - node.rowHeight;
+-	for (size_t r = 0; r < rows.size() && rowY <= lastRow; ++r, ++shown) {
++	// [OpenBF2142 port] The first row shown: the list's scroll (scrollLists), within what is left to show.
++	const float pitch = node.rowHeight + node.rowSpacing;
++	const int fit = pitch > 0 && lastRow >= rowY ? static_cast<int>((lastRow - rowY) / pitch) + 1 : static_cast<int>(rows.size());
++	const int total = static_cast<int>(rows.size());
++	m_listFit[node.listData] = {fit, total};
++	int& scroll = m_listScroll[node.listData];
++	scroll = std::clamp(scroll, 0, std::max(0, total - fit));
++	const size_t first = static_cast<size_t>(scroll);
++	for (size_t r = first; r < rows.size() && rowY <= lastRow; ++r, ++shown) {
+ 		if (!node.listCommands.empty() && color[3] > 0) {
+ 			ListHit hit {x + left, rowY, x + w - right, rowY + node.rowHeight, &node, static_cast<int>(r), {}};
+ 			for (const ListColumn& column : columns) {
+@@ -1379,14 +1388,15 @@ void HudManager::drawList(const Node& node, float x, float y, const float color[
+ 		}
+ 		rowY += node.rowHeight + node.rowSpacing;
+ 	}
+-	const int total = static_cast<int>(rows.size());
+ 	if (scrollbar && shown < total && total > 0) {
+ 		const float track = h - (top + bottom);
+ 		float thumb = static_cast<float>(shown) / static_cast<float>(total) * (track - 2 * (node.rowHeight + node.rowSpacing));
+ 		thumb = std::max(thumb, 4.0f);
+ 		const float barX = x + w - (node.scrollbarMargin + node.scrollbarWidth);
+ 		fill(node.listScrollbarBackground, barX, y + top, barX + node.scrollbarWidth, y + top + track);
+-		const float thumbY = y + top; // the first row shown is the first row: the thumb starts at the top
++		// [OpenBF2142 port] the thumb where the shown rows are (scrollLists)
++		const int range = std::max(1, total - shown);
++		const float thumbY = y + top + (track - thumb) * static_cast<float>(std::min(scroll, range)) / static_cast<float>(range);
+ 		fill(node.listScrollbarColor, barX, thumbY, barX + node.scrollbarWidth, thumbY + thumb);
+ 	}
+ }
+@@ -1572,7 +1582,45 @@ int HudManager::mapMarkerAt(float x, float y) const
  			return it->id;
  		}
  	}
@@ -498,6 +541,16 @@ index 5fea888..172efbc 100644
 +	return nearest;
 +}
 +
++void HudManager::scrollLists(int rows)
++{
++	for (const auto& [list, fit] : m_listFit) {
++		if (fit.second > fit.first) {
++			int& scroll = m_listScroll[list];
++			scroll = std::clamp(scroll + rows, 0, fit.second - fit.first);
++		}
++	}
++}
++
 +std::vector<int> HudManager::mapMarkerIds() const
 +{
 +	std::vector<int> ids;
@@ -509,18 +562,29 @@ index 5fea888..172efbc 100644
  
  bool HudManager::mapWorldAt(float x, float y, float& worldX, float& worldZ) const
 diff --git a/src/Hud/Hud.h b/src/Hud/Hud.h
-index 506be6c..19fbadc 100644
+index 506be6c..6108e35 100644
 --- a/src/Hud/Hud.h
 +++ b/src/Hud/Hud.h
-@@ -300,6 +300,8 @@ public:
+@@ -300,6 +300,10 @@ public:
  	// The clickable marker at a point of the 800 x 600 screen, as last
  	// drawn; -1 for none.
  	int mapMarkerAt(float x, float y) const;
 +	// [OpenBF2142 port] The clickable markers (spawn choices) of the map as last drawn.
 +	std::vector<int> mapMarkerIds() const;
++	// [OpenBF2142 port] Scroll the lists last drawn with more rows than fit (the scoreboard's teams), by rows.
++	void scrollLists(int rows);
  	// The world point (x, z) under a point of the map as last drawn; false
  	// off the map.
  	bool mapWorldAt(float x, float y, float& worldX, float& worldZ) const;
+@@ -527,6 +531,8 @@ private:
+ 		int id;
+ 	};
+ 	std::vector<Hit> m_mapHits;
++	mutable std::map<int, int> m_listScroll;                  // [OpenBF2142 port] the first row shown, by list
++	mutable std::map<int, std::pair<int, int>> m_listFit;     // rows that fit and rows, as last drawn
+ 	// The map as last drawn: the node's rectangle and where the whole map
+ 	// texture went.
+ 	struct MapView {
 diff --git a/src/Main/AndroidState.cpp b/src/Main/AndroidState.cpp
 new file mode 100644
 index 0000000..43d19d6
@@ -1182,7 +1246,7 @@ index ad9e518..315af44 100644
  		}
  	};
 diff --git a/src/Main/Viewer.cpp b/src/Main/Viewer.cpp
-index a92fab6..6953f77 100644
+index a92fab6..69acbe2 100644
 --- a/src/Main/Viewer.cpp
 +++ b/src/Main/Viewer.cpp
 @@ -1,4 +1,8 @@
@@ -1216,7 +1280,19 @@ index a92fab6..6953f77 100644
  		shown.opened = last; // scripted input starts after the level is ready
  		MissileViewSmoothing viewSmoothing;
  		TickTimer ticks(10, 30.0f); // as BF2Engine
-@@ -704,6 +716,14 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -652,7 +664,10 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+ 						options.onPointerWheel(hudX(x, static_cast<float>(windowWidth)), y / windowHeight * 600, steps);
+ 					}
+ 				} else if (playing && !pointer && event.type == SDL_EVENT_MOUSE_WHEEL) {
+-					playWheel.add(event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y);
++					const float wheel = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
++					if (!(options.playWheelOverride && wheel != 0 && options.playWheelOverride(wheel > 0 ? 1 : -1))) {
++						playWheel.add(wheel);
++					}
+ 				} else if (menuUp && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)) {
+ 					menu({event.type == SDL_EVENT_KEY_DOWN ? ViewerOptions::MenuInput::Kind::Key : ViewerOptions::MenuInput::Kind::KeyUp, 0, 0,
+ 						flashKeyCode(static_cast<int>(event.key.key))});
+@@ -704,6 +719,14 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  			const bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
  			const bool capture = gameplayMouseCaptureWanted(playing, pointer, menuUp, focused);
  			const char* pointerWhy = options.pointerReason ? options.pointerReason() : nullptr;
@@ -1231,7 +1307,7 @@ index a92fab6..6953f77 100644
  			const bool confine = gameplayPointerConfined(playing, pointer, menuUp, focused, pointerWhy);
  			if (capture != captureWantedBefore) {
  				SDL_SetWindowRelativeMouseMode(window, capture);
-@@ -1065,6 +1085,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -1065,6 +1088,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  				stats.dropFrame(Stats::now()); // nothing drawn: not a frame
  				continue;
  			}
@@ -1277,7 +1353,7 @@ index a92fab6..6953f77 100644
  			gpu->ensureDepth(target, width, height);
  			if (options.onCamera) {
  				const render::Vec3f forward = camera.forward();
-@@ -1089,10 +1148,31 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -1089,10 +1151,31 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  				Stats::Scope timed(Stats::Draw);
  				level.draw(commands, swapchain, target, camera, sources.lights);
  			}
@@ -1309,7 +1385,7 @@ index a92fab6..6953f77 100644
  			if (const std::string report = stats.endFrame(Stats::now()); !report.empty()) {
  				std::printf("%s\n", report.c_str());
  				std::fflush(stdout);
-@@ -1217,6 +1297,10 @@ Window::MenuScreen::~MenuScreen() { m_state->window.impl->gpu->releaseTarget(m_s
+@@ -1217,6 +1300,10 @@ Window::MenuScreen::~MenuScreen() { m_state->window.impl->gpu->releaseTarget(m_s
  bool Window::MenuScreen::frame()
  {
  	Window::Impl& shown = *m_state->window.impl;
@@ -1320,8 +1396,22 @@ index a92fab6..6953f77 100644
  	shown.runScript();
  	SDL_Event event;
  	while (SDL_PollEvent(&event)) {
+diff --git a/src/Main/Viewer.h b/src/Main/Viewer.h
+index 348d11a..ea31c02 100644
+--- a/src/Main/Viewer.h
++++ b/src/Main/Viewer.h
+@@ -134,6 +134,9 @@ struct ViewerOptions {
+ 	std::function<void(float x, float y)> onRightClick;
+ 	std::function<void(float x, float y)> onPointerMove;
+ 	std::function<void(float x, float y, int steps)> onPointerWheel;
++	// [OpenBF2142 port] A wheel step in play (no pointer) that a HUD screen takes before the weapons do (the open
++	// scoreboard scrolls); true: taken.
++	std::function<bool(int steps)> playWheelOverride;
+ 	// A place the pointer was put (HUD 800 x 600) the system cursor must
+ 	// follow once it shows; true takes it.
+ 	std::function<bool(float& x, float& y)> takePointerWarp;
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..956fa2b 100644
+index 95f94e6..b9de8d7 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
 @@ -161,10 +161,22 @@
@@ -1863,7 +1953,27 @@ index 95f94e6..956fa2b 100644
  		sources.vehicleWreckLook = [&round](uint32_t object) { return round.vehicleWreckLook(object); };
  		sources.partPose = [&round, &session, &ghostObjects](uint32_t object, const std::string& part, world::Vec3& offset,
  							   world::Vec3& rotation) {
-@@ -12314,6 +12690,26 @@ int runGame(Options& options, Session& session)
+@@ -12246,6 +12622,19 @@ int runGame(Options& options, Session& session)
+ 		// over a menu), and while a box is open the keys type into it and the
+ 		// soldier gets no input.
+ 		viewer.wantsText = [&chat, &squadNameBox] { return chat.typing() != Box::kNone || squadNameBox.typing(); };
++		// [OpenBF2142 port] the wheel scrolls the open scoreboard (wheel up: up the list), in play and over a pointer
++		viewer.playWheelOverride = [&hudManager, &scoreboardHeld](int steps) {
++			if (!scoreboardHeld) return false;
++			hudManager.scrollLists(-steps);
++			return true;
++		};
++		viewer.onPointerWheel = [inner = viewer.onPointerWheel, &hudManager, &scoreboardHeld](float x, float y, int steps) {
++			if (scoreboardHeld) {
++				hudManager.scrollLists(-steps);
++				return;
++			}
++			if (inner) inner(x, y, steps);
++		};
+ 		viewer.onHudText = [&chat, &squadNameBox](const ViewerOptions::MenuInput& in) {
+ 			const bool text = in.kind == ViewerOptions::MenuInput::Kind::Text;
+ 			if (squadNameBox.typing()) {
+@@ -12314,6 +12703,26 @@ int runGame(Options& options, Session& session)
  					}
  				}
  				deploymentWas = in.deployment;
@@ -1890,7 +2000,7 @@ index 95f94e6..956fa2b 100644
  				const bool done = hudManager.number("HudDone") != 0 || enterConfirms;
  				const auto action = dice::main::deploymentDoneAction(done, playerPresent, alive, g_initialDeploymentPending, me.respawnIn);
  				if ((done && alive) || action != dice::main::DeploymentDoneAction::None) {
-@@ -12417,7 +12813,7 @@ int runGame(Options& options, Session& session)
+@@ -12417,7 +12826,7 @@ int runGame(Options& options, Session& session)
  				return !commRoses.shown().empty() ? "comm-rose" : inner ? inner() : nullptr;
  			};
  			viewer.onPlayerInput = [inner = viewer.onPlayerInput, &chat, &squadNameBox, &round, &session,
@@ -1899,7 +2009,7 @@ index 95f94e6..956fa2b 100644
  				const std::array<bool, 3> keys {in.sayAll, in.sayTeam, in.saySquad};
  				for (int i = 0; i < 3; ++i) {
  					if (keys[static_cast<size_t>(i)] && !keysWere[static_cast<size_t>(i)] && chat.typing() == Box::kNone) {
-@@ -12436,8 +12832,18 @@ int runGame(Options& options, Session& session)
+@@ -12436,8 +12845,18 @@ int runGame(Options& options, Session& session)
  					ViewerOptions::PlayerInput idle;
  					idle.aimPitchDegrees = in.aimPitchDegrees;
  					inner(idle);

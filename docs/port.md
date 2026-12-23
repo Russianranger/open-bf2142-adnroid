@@ -109,6 +109,10 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   round (a positive pitch lowers the nose), so the controls' corrections fed the lean and flew the aircraft into
   the ground (the A25's log: lean 10, 23, 34, 42, 57 degrees at full input, falling at 50 m/s). The attitude
   now comes from the vehicle's axes as the BF2 port's did.
+- The scoreboard: the rewrite's lists always showed their first rows, so with many players the rest were cut off.
+  A list now keeps a first row (`HudManager::scrollLists`, the scroll bar's thumb where the rows are), the wheel
+  scrolls the open scoreboard instead of changing weapons, and on a phone a swipe on it sends wheel steps (a tap
+  still closes it).
 - Chat: the Enter that sends a line was still down on the next frame and opened the spawn screen too; it is
   ignored until let go. The Android keyboard KEYS opened closes when the game stops taking text.
 - The flight stick: the rewrite turns a tick's summed look (5 degrees a full input, 0.15 degrees a count) into
