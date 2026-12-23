@@ -111,7 +111,7 @@ On a PC you can make the same game folder:
 | Section | Options |
 | --- | --- |
 | Game | the game or mod: every folder in the game's `mods` that has a `mod.desc`; "Add a mod" copies a mod's folder in |
-| Bots | number of bots (0–255, BF2142's own limit; a phone keeps up with about 20–40), bot skill (75 % by default); how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
+| Bots | number of bots (0–255, BF2142's own limit; a phone keeps up with about 20–40; on a real 32/64 layout only a few dozen play at once, as bots spawn only where their navigation leads), bot skill (75 % by default); how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
 | Graphics | Very low / Low / Medium / High: texture size, the game's quality presets, view distance, bloom, drawing resolution (Very low: an eighth of the texture memory, the game's lowest settings, 40 % resolution, for older phones). Also the drawing resolution on its own (0 = the preset's), and a frame rate limit: 30, 45, 60 (default) or off |
 | Touch controls | shown / auto / hidden; look and zoomed-look speed; gyroscope aiming (off / always / only while zoomed) with its speed and up-down inversion; turret and flight stick speeds; pedals for land vehicles, jets and gunships; tilt steering and lean; AIM mode; weapon tap; EXIT hold; shortest key press; button size and visibility; a left FIRE button in gunner and passenger seats; reset EDIT HUD |
 | Multiplayer | online play: Off (offline and LAN), NovGames, or OpenSpy; the local player name |

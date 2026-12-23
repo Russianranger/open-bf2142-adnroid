@@ -101,7 +101,10 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   (`net::browseLan`) takes comma-separated addresses and adds every interface's broadcast to 255.255.255.255: a
   phone on the Wi-Fi answered the PC only at 192.168.81.255. Tested: PC to PC over the network, and the PC
   joining a Titan game the A25 created.
-- Bots: up to 255 (BF2142's limit; the BF2 port's 63 came from BF2). On a PC, Suez Canal 64 with 255 bots took
+- Bots: up to 255 (BF2142's limit; the BF2 port's 63 came from BF2). All of them join the round; a soldier needs a
+  free spawn point, so how many play at once depends on the map: Suez Canal 64 from the menu with 255 had
+  224-255 alive with the 16-player bot area, 25-28 on the real layout (only the spawn points the bots' navigation
+  reaches). The log has a `[bots]` line every 30 s. On a PC, Suez Canal 64 with 255 bots took
   47 s of CPU for 60 s of play (246 alive at once), so a phone keeps up with a few dozen.
 - The tilt flight (the touch controls' default for helicopters, which BF2142's gunships and transports all are):
   it steers to a lean angle from the published attitude in the BF2 port's convention, pitch nose up and roll

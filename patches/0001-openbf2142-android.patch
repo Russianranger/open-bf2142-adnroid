@@ -1411,7 +1411,7 @@ index 348d11a..ea31c02 100644
  	// follow once it shows; true takes it.
  	std::function<bool(float& x, float& y)> takePointerWarp;
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..b9de8d7 100644
+index 95f94e6..0e138aa 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
 @@ -161,10 +161,22 @@
@@ -1941,7 +1941,34 @@ index 95f94e6..b9de8d7 100644
  				} else {
  					std::fprintf(stderr, "cannot host on port %u\n", options.hostPort);
  					session.hosted.reset();
-@@ -11502,6 +11873,11 @@ int runGame(Options& options, Session& session)
+@@ -11019,6 +11390,26 @@ int runGame(Options& options, Session& session)
+ 			const uint32_t insideTitan = tagViewSeen ? round.cameraTitan({eye[0], eye[1], eye[2]}) : 0;
+ 			updateHud(hudManager, hudWorld(), round, gameLogic, scoreboardHeld, commanderScreen, mapHeading, insideTitan,
+ 				tagViewSeen && hudCamera.firstPerson ? &tagView : nullptr);
++			{
++				// [OpenBF2142 port] every 30 s of a round: the bots in it and how many play (the launcher's count
++				// joins at once; a soldier needs a free spawn point, so many wait on a crowded map)
++				static int64_t botsLogged = 0;
++				const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
++					std::chrono::steady_clock::now().time_since_epoch()).count();
++				if (nowMs - botsLogged >= 30000) {
++					botsLogged = nowMs;
++					int bots = 0, alive = 0;
++					for (const game::GameWorld::PlayerInfo& p : hudWorld().playerList()) {
++						if (p.ai) {
++							++bots;
++							alive += p.alive ? 1 : 0;
++						}
++					}
++					if (bots > 0) {
++						std::printf("[bots] %d in the round, %d alive\n", bots, alive);
++					}
++				}
++			}
+ 			// The minimap's combat-area layer and framing (HudCombatArea.h):
+ 			// the areas that apply to the local player's team and the
+ 			// category of what he controls (0 on foot).
+@@ -11502,6 +11893,11 @@ int runGame(Options& options, Session& session)
  			return round.partBone(object, part, local);
  		};
  		sources.partLook = [&round](uint32_t object, const std::string& part) { return round.titanPartLook(object, part); };
@@ -1953,7 +1980,7 @@ index 95f94e6..b9de8d7 100644
  		sources.vehicleWreckLook = [&round](uint32_t object) { return round.vehicleWreckLook(object); };
  		sources.partPose = [&round, &session, &ghostObjects](uint32_t object, const std::string& part, world::Vec3& offset,
  							   world::Vec3& rotation) {
-@@ -12246,6 +12622,19 @@ int runGame(Options& options, Session& session)
+@@ -12246,6 +12642,19 @@ int runGame(Options& options, Session& session)
  		// over a menu), and while a box is open the keys type into it and the
  		// soldier gets no input.
  		viewer.wantsText = [&chat, &squadNameBox] { return chat.typing() != Box::kNone || squadNameBox.typing(); };
@@ -1973,7 +2000,7 @@ index 95f94e6..b9de8d7 100644
  		viewer.onHudText = [&chat, &squadNameBox](const ViewerOptions::MenuInput& in) {
  			const bool text = in.kind == ViewerOptions::MenuInput::Kind::Text;
  			if (squadNameBox.typing()) {
-@@ -12314,6 +12703,26 @@ int runGame(Options& options, Session& session)
+@@ -12314,6 +12723,26 @@ int runGame(Options& options, Session& session)
  					}
  				}
  				deploymentWas = in.deployment;
@@ -2000,7 +2027,7 @@ index 95f94e6..b9de8d7 100644
  				const bool done = hudManager.number("HudDone") != 0 || enterConfirms;
  				const auto action = dice::main::deploymentDoneAction(done, playerPresent, alive, g_initialDeploymentPending, me.respawnIn);
  				if ((done && alive) || action != dice::main::DeploymentDoneAction::None) {
-@@ -12417,7 +12826,7 @@ int runGame(Options& options, Session& session)
+@@ -12417,7 +12846,7 @@ int runGame(Options& options, Session& session)
  				return !commRoses.shown().empty() ? "comm-rose" : inner ? inner() : nullptr;
  			};
  			viewer.onPlayerInput = [inner = viewer.onPlayerInput, &chat, &squadNameBox, &round, &session,
@@ -2009,7 +2036,7 @@ index 95f94e6..b9de8d7 100644
  				const std::array<bool, 3> keys {in.sayAll, in.sayTeam, in.saySquad};
  				for (int i = 0; i < 3; ++i) {
  					if (keys[static_cast<size_t>(i)] && !keysWere[static_cast<size_t>(i)] && chat.typing() == Box::kNone) {
-@@ -12436,8 +12845,18 @@ int runGame(Options& options, Session& session)
+@@ -12436,8 +12865,18 @@ int runGame(Options& options, Session& session)
  					ViewerOptions::PlayerInput idle;
  					idle.aimPitchDegrees = in.aimPitchDegrees;
  					inner(idle);
