@@ -28,11 +28,13 @@ installer with the 1.50 update and the 1.51 patch, or an installed 1.51 game.
 - [Installing](#installing)
 - [The launcher](#the-launcher)
 - [Touch controls](#touch-controls)
+- [Controller](#controller)
 - [Map sizes and bots](#map-sizes-and-bots)
 - [Online play (NovGames)](#online-play-novgames)
 - [Logs and bug reports](#logs-and-bug-reports)
 - [How it works](#how-it-works)
 - [Building](#building)
+- [Publishing an APK](#publishing-an-apk)
 - [What is left to be fully ported](#what-is-left-to-be-fully-ported)
 - [Licenses](#licenses)
 
@@ -49,6 +51,7 @@ installer with the 1.50 update and the 1.51 patch, or an installed 1.51 game.
 | Singleplayer 32 / 64, "real 32/64 map" mode | ✅ | ✅ Suez Canal 64 with 20 bots, about 30 fps (Low), before the frame-time work below |
 | Sound (OpenAL Soft), Python game modes | ✅ | ✅ |
 | Touch controls, menus, comm roses | — | 🔧 being tuned from phone reports (spawn screen, scoreboard, chat and flight fixed) |
+| Gamepad | — | ❔ tested with simulated input (`tools/test_controls.sh`), not on a phone yet |
 | Gunships and transports (helicopter flight) | ✅ | 🔧 tilt flight no longer dives, climbs and descends; feel still being tuned |
 | Co-op | ✅ LAN co-op with three players and bots | ✅ the phone joined a PC's co-op game |
 | Titan mode | ✅ (rewrite) | ✅ the phone hosted a Titan game the PC joined; started with bots |
@@ -81,7 +84,9 @@ The reasons behind each change and the findings along the way are in [docs/port.
   game's own menu works too (the game restarts with the mod).
 - **Gyroscope aiming** on foot and in turrets: always, or only while zoomed.
 - **Touch controls** from the BF2 port, with layouts that follow what you are doing (on foot, driver,
-  gunner, pilot, menus, comm roses), plus gamepad, mouse and keyboard support.
+  gunner, pilot, menus, comm roses), plus mouse and keyboard support.
+- **A gamepad for everything:** analog sticks, buttons you can change (on foot and in vehicles apart), a pointer
+  for the menus and the spawn screen, and MORE for every rare key.
 - **Phone-friendly rendering:**
   - DXT textures are decoded on the CPU, with smaller mip levels on Low and Medium;
   - the game can draw at a lower resolution and scale up;
@@ -92,8 +97,8 @@ The reasons behind each change and the findings along the way are in [docs/port.
 
 ## Installing
 
-1. Build the APK (see [Building](#building)) and install `OpenBF2142.apk`. On the phone, open it and allow
-   installing from that source. You need Android 9 or newer, 64-bit (arm64), with Vulkan.
+1. Get the APK from this repository's Releases (or [build it](#building)) and install it. On the phone, open it
+   and allow installing from that source. You need Android 9 or newer, 64-bit (arm64), with Vulkan.
 2. Copy your Battlefield 2142 to the phone, for example to `Download`. Either:
    - the installer folder, as on the DVD: `Setup` with `data1.hdr`, `data1.cab` and `data2.cab`, plus
      `BF2142_Update_1.50.exe` and `BF2142_Patch_1.51.exe` (about 5.8 GB), or
@@ -116,10 +121,12 @@ On a PC you can make the same game folder:
 | Bots | number of bots (0–255, BF2142's own limit; a phone keeps up with about 20–40; on a real 32/64 layout only a few dozen play at once, as bots spawn only where their navigation leads), bot skill (75 % by default); how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
 | Graphics | Very low / Low / Medium / High: texture size, the game's quality presets, view distance, bloom, drawing resolution (Very low: an eighth of the texture memory, the game's lowest settings, 40 % resolution, for older phones). Also the drawing resolution on its own (0 = the preset's), and a frame rate limit: 30, 45, 60 (default) or off |
 | Touch controls | shown / auto / hidden; look and zoomed-look speed; gyroscope aiming (off / always / only while zoomed) with its speed and up-down inversion; turret and flight stick speeds; pedals for land vehicles, jets and gunships; tilt steering and lean; AIM mode; weapon tap; EXIT hold; shortest key press; button size and visibility; a left FIRE button in gunner and passenger seats; reset EDIT HUD |
+| Controller | what each button does, on foot and in vehicles; look speed, stick dead zone, held or toggled aim, inverted look |
 | Multiplayer | online play: Off (offline and LAN), NovGames, or OpenSpy; the local player name |
 | Play | starts the game |
 
-"Import the game files again" redoes the import, for example after copying a different version.
+"Import the game files again" redoes the import, for example after copying a different version. The game you have
+stays until a folder with a game in it is chosen; Back leaves everything as it is.
 
 ## Touch controls
 
@@ -133,7 +140,10 @@ On a PC you can make the same game folder:
   - aircraft get a flight stick, and pedals if you choose them. In tilt steering (the default) the flight stick
     sets a lean and the controls hold it; the left stick or the UP / DOWN pedals work the collective (W / S):
     up climbs, down sinks, a part push climbs or sinks gently. BF2142's rotors react slowly, so give it a
-    moment.
+    moment;
+  - BOOST (hold) appears where the game has one: light vehicles, and walkers, which run.
+- **Big map:** tap the minimap. A tap anywhere, or CLOSE, closes it.
+- **Questions** (squad invites, orders, votes): YES and NO appear while one waits.
 - **Spawn screen:** after a death it opens as a screen you tap: tap a spawn point (a tap near one picks the
   nearest) and DONE. In a game you joined, a spawn point is already chosen, so DONE alone spawns you. When the
   screen is closed, SPAWN (Enter) opens it again.
@@ -143,11 +153,40 @@ On a PC you can make the same game folder:
 - **Gyroscope aiming** (launcher option): turn and tilt the phone to aim, on foot and in turrets, always or
   only while zoomed.
 - **Everywhere:**
-  - MORE holds every other key: map, scoreboard, commander, squad screen, F-keys;
+  - MORE holds every other key: map, scoreboard, commander, chat, weapon slots, seats;
   - EDIT HUD moves and resizes every control;
   - in menus a tap is a click, ESC is Escape, and KEYS opens the Android keyboard.
-- **Other devices:** gamepads, mice and keyboards work too. Gamepad buttons go through the touch controls'
-  key mapping.
+- **Other devices:** a mouse and a keyboard work as on a PC; for gamepads see [Controller](#controller).
+
+## Controller
+
+Any gamepad Android knows works, over Bluetooth or USB. Using it hides the touch controls; a touch, or switching the
+gamepad off, brings them back. The names are an Xbox pad's, with a PlayStation pad's in brackets:
+
+| | On foot | In vehicles |
+| --- | --- | --- |
+| Left stick | walk (a part push walks slowly) | steer, drive, climb |
+| Right stick | look | aim, fly |
+| RT (R2) / LT (L2) | fire / aim while held | fire / second weapon or zoom |
+| A (Cross) | jump; opens the parachute in a fall | boost, a walker runs (hold) |
+| B (Circle) | crouch | free look, a walker crouches (hold) |
+| X (Square) | reload | flares or smoke |
+| Y (Triangle) | use, enter a vehicle | leave the vehicle |
+| RB (R1) | next weapon | next weapon |
+| LB (L1) | radio: hold it, point with the right stick, let go | the same |
+| Left stick click | sprint until you stop; steadies a stabilised scope | boost (hold) |
+| Right stick click | previous weapon | camera |
+| D-pad up / down | lie down / pick up or drop a kit | next / previous free seat |
+| D-pad left / right | squad orders, like the radio / big map | the same |
+| View (Select, Share) | tap: MORE; hold: scoreboard, the d-pad scrolls it | the same |
+| Menu (Start, Options) | game menu | the same |
+
+- **MORE:** the d-pad or the left stick picks, A chooses: seats, weapon slots, chat, the squad rose, the commander
+  screen, yes and no (it opens on YES while a question waits). B closes it.
+- **Menus and the spawn screen:** the left stick moves a pointer and A clicks; B goes back, X is Enter, the right
+  stick scrolls. Y opens the Android keyboard in menus, and right-clicks on the spawn and commander screens.
+- **Commander screen:** RB and LB zoom, the d-pad moves the zoomed view, Y gives orders, B closes it.
+- The launcher's Controller section changes any button, the look speed and the dead zone.
 
 ## Map sizes and bots
 
@@ -234,8 +273,9 @@ What to look for in them:
              └── game data in Android/data/<package>/files/game (imported from your copy)
 ```
 
-- **`engine/`:** Battlefield-2142-Decomp as a git submodule, pinned and unmodified. All engine changes are in
-  `patches/0001-openbf2142-android.patch`:
+- **`engine/`:** Battlefield-2142-Decomp as a git submodule, pinned and unmodified. `tools/apply_patches.sh` puts
+  the engine changes on it. `patches/0002-gamepad-and-touch-state.patch` is this fork's: a gamepad's left stick as
+  an axis, and more of the published player state. The rest is in `patches/0001-openbf2142-android.patch`:
   - the Android build of `libmain.so`;
   - CPU decoding of BC1/2/3 textures and the texture skip;
   - a Vulkan device without clip distance, depth clamp or first-instance;
@@ -256,10 +296,13 @@ What to look for in them:
 - **`android/`:** the app.
   - `SetupActivity` is the launcher; `GameImport` reads your files through Android's file picker (SAF).
   - `GameActivity` runs the game.
-  - `FpsPad`, `TouchLayout`, `LayoutEditor` and `TouchSettings` are the controls.
+  - `FpsPad`, `PadMap` (the gamepad's buttons), `TouchLayout`, `LayoutEditor` and `TouchSettings` are the controls.
   - `Graphics`, `BotSettings`, `ProfileFiles` and `MapSizes` handle the game's settings.
   - `jni/` holds the native glue: the log, crash reports, the watchdog, and the import's JNI.
 - **`tools/`:** the build and check scripts:
+  - `apply_patches.sh`: the engine patches;
+  - `test_controls.sh`: tests the touch and gamepad controls on a computer, in seconds (`tests/controls`; needs
+    only a JDK);
   - `build_apk.sh` and `build_android_deps.sh`: the APK and its dependencies, in a podman container with the
     Android SDK and NDK r27;
   - `build_linux.sh`: the PC test build;
@@ -273,9 +316,9 @@ What to look for in them:
 Requirements: git, podman (or docker), and about 10 GB of disk for the build images and build trees.
 
 ```bash
-git clone --recursive https://github.com/sami16kazah/open-bf2142-adnroid
+git clone --recursive https://github.com/Russianranger/open-bf2142-adnroid
 cd open-bf2142-adnroid
-git -C engine apply ../patches/0001-openbf2142-android.patch
+tools/apply_patches.sh        # the port's changes, on the engine submodule
 tools/build_apk.sh            # out/android/OpenBF2142.apk
 tools/build_linux.sh          # PC test build: out/linux/bin/bf2142
 ```
@@ -287,12 +330,14 @@ accepts the Android SDK license. The third-party sources pinned by `tools/fetch_
 - CPython 3.14.2's official Android build;
 - glslang;
 - SPIRV-Cross;
-- unshield.
+- unshield;
+- Speex 1.2.1.
 
-After changing engine code, save it back into the patch:
+After changing engine code, save it back into this fork's patch (`apply_patches.sh` leaves 0001 staged, so the diff
+holds only what is on top of it):
 
 ```bash
-git -C engine add -A -N && git -C engine diff > patches/0001-openbf2142-android.patch && git -C engine reset -q
+git -C engine add -A -N && git -C engine diff > patches/0002-gamepad-and-touch-state.patch
 ```
 
 To test on a PC, run from `engine/`, which holds the console tables in `symbols/`:
@@ -303,6 +348,26 @@ XDG_CONFIG_HOME=$PWD/../out/pc-home ../out/linux/bin/bf2142 --game ../out/conten
 
 Adding `BF2142_DECODE_BC=1 BF2142_TEXTURE_SKIP=1 BF2142_RENDER_SCALE=0.5` makes the PC take the phone's texture
 and drawing path.
+
+## Publishing an APK
+
+GitHub builds it (`.github/workflows/apk.yml`): on every pull request and push to `main` as a file kept with the run
+(Actions > the run > Artifacts), and as a release when you ask for one. Once, before the first release:
+
+1. **Actions** tab: turn the workflows on (GitHub keeps them off in a new fork).
+2. **Settings > Secrets and variables > Actions > New repository secret:** name `SIGNING_KEY`, value the whole text of
+   your key file. The key file is a keystore as base64 text:
+
+   ```bash
+   keytool -genkeypair -keystore key.p12 -storetype PKCS12 -alias androiddebugkey -storepass android \
+       -keyalg RSA -keysize 3072 -validity 18250 -dname "CN=your name"
+   base64 key.p12 > SIGNING_KEY.txt
+   ```
+
+   Keep it private, and keep a copy: Android installs an update only over an app signed with the same key.
+
+Then, for each release: **Actions > APK > Run workflow**, type the version (`1.0`), Run. About half an hour later the
+APK is under Releases, with its checksum and the licences of the parts it carries. Pushing a tag `v1.0` does the same.
 
 ## What is left to be fully ported
 
@@ -327,7 +392,9 @@ still open, most important first.
      game data in a 32-bit address space is too tight.
    - Phones without a Vulkan driver cannot run it. SDL's GPU API has no OpenGL ES backend; the launcher warns
      when Android reports no Vulkan.
-3. **Touch-control tuning from real play.**
+3. **Control tuning from real play.**
+   - The gamepad on a phone: the sticks' speeds, and pads whose drivers report their axes in unusual places (the
+     log's `[pad]` line says what was found).
    - Flying the gunships and transports: the collective's feel with BF2142's slow rotors, and a hover that drifts
      up a little with the stick centred.
    - Steering tanks and walkers, and the turret stick speed.
@@ -362,8 +429,9 @@ still open, most important first.
    have been played: whole rounds, round changes and map rotation are still to try.
 9. **Rewrite updates.** The submodule is pinned to the rewrite's `main` (67cfab7). Its `pr4-review-fixes` branch
    has hundreds of newer commits that have not been taken in; the patch will need rebasing when they are.
-10. **Releases.** There is no prebuilt APK yet; build it from source. The APK carries no game data, so it could
-    be published once it has been tested on more than one phone.
+10. **More state for the controls.** The engine does not publish that a kit is in reach, or that the soldier falls or
+    hangs from a parachute, so PICKUP and CHUTE never show (G in MORE, and JUMP held in a fall, do their work). The
+    commander screen does not open in a joined game yet; newer versions of the rewrite have it.
 
 ### Engine (the rewrite itself, upstream)
 
