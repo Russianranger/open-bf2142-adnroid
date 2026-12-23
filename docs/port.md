@@ -113,6 +113,13 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   A list now keeps a first row (`HudManager::scrollLists`, the scroll bar's thumb where the rows are), the wheel
   scrolls the open scoreboard instead of changing weapons, and on a phone a swipe on it sends wheel steps (a tap
   still closes it).
+- BF2's altitude hold (W / S pulsed to keep a climb rate) is off: BF2142's rotors move their angle of attack
+  slowly (us_ag: 2 degrees at rest, 8 on W, -4 on S, 2.5 degrees a second), so the hold's pulses never let S
+  lower it and the gunships only climbed (the phone's log: 8 m/s down asked, still rising). The left stick and
+  the UP / DOWN pedals press W / S themselves; a part push pulses, which that slow rotor turns into a
+  proportional collective.
+- Co-op tested on the PC: a LAN co-op game with the host's own player, a PC client and the A25 at once, bots
+  fighting, every player spawned.
 - Chat: the Enter that sends a line was still down on the next frame and opened the spawn screen too; it is
   ignored until let go. The Android keyboard KEYS opened closes when the game stops taking text.
 - The flight stick: the rewrite turns a tick's summed look (5 degrees a full input, 0.15 degrees a count) into

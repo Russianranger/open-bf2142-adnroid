@@ -3233,8 +3233,14 @@ public class FpsPad extends View {
     /** Altitude hold, with tilt mode: the left stick's up/down sets a climb rate (up to 8 m/s; centred =
      *  hold the height) and W/S are pulsed by how far the vertical speed is from it, so a helicopter that
      *  leans forward keeps its height instead of sinking. */
+    /** BF2's altitude hold (W / S pulsed to keep a climb rate) is off in BF2142: a gunship's or transport's
+     *  rotor moves its angle of attack at 2-4 degrees a second (us_ag: 2 at rest, 8 on W, -4 on S, 2.5 deg/s), so
+     *  the hold's short pulses never let S lower it and the aircraft only climbed. The left stick and the UP /
+     *  DOWN pedals press W / S themselves (a part push pulses: a proportional collective with that slow rotor). */
+    private static final boolean ALTITUDE_HOLD = false;
+
     private boolean altitudeHold() {
-        return heightValid && heliTilt();
+        return ALTITUDE_HOLD && heightValid && heliTilt();
     }
 
     private void heliCollective() {
