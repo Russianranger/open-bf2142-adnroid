@@ -1321,7 +1321,7 @@ index a92fab6..6953f77 100644
  	SDL_Event event;
  	while (SDL_PollEvent(&event)) {
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..f8f8100 100644
+index 95f94e6..956fa2b 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
 @@ -161,10 +161,22 @@
@@ -1394,7 +1394,7 @@ index 95f94e6..f8f8100 100644
  		} else if (arg == "--walk") {
  			options.walk = true;
  		} else if (arg == "--director") {
-@@ -1701,6 +1725,142 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
+@@ -1701,6 +1725,150 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
  	}
  }
  
@@ -1524,7 +1524,15 @@ index 95f94e6..f8f8100 100644
 +		const auto tenths = [](float degrees) {
 +			return static_cast<unsigned>(static_cast<uint16_t>(static_cast<int16_t>(std::clamp(degrees, -3000.0f, 3000.0f) * 10)));
 +		};
-+		attitude = tenths(rotation.y) | (tenths(rotation.z) << 16);
++		// The touch controls' tilt flight takes the BF2 port's convention, from the vehicle's axes: pitch nose up
++		// positive (the forward axis' height), roll right side down positive (minus the right axis' height).
++		// The rewrite's own angles are the other way round (Mat4::yawPitchRoll: a positive pitch lowers the
++		// nose), which drove a gunship's lean further the more the controls corrected it, into the ground.
++		constexpr float toRadians = 3.14159265f / 180.0f, toDegrees = 57.29578f;
++		const float pitch = rotation.y * toRadians, roll = rotation.z * toRadians;
++		const float noseUp = std::asin(std::clamp(-std::sin(pitch), -1.0f, 1.0f)) * toDegrees;
++		const float rightDown = -std::asin(std::clamp(std::sin(roll) * std::cos(pitch), -1.0f, 1.0f)) * toDegrees;
++		attitude = tenths(noseUp) | (tenths(rightDown) << 16);
 +		height = static_cast<int>(vehicle->position().y * 10);
 +	}
 +	android::publishState(4, static_cast<int>(attitude));
@@ -1537,7 +1545,7 @@ index 95f94e6..f8f8100 100644
  void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorld& round, const game::GameLogic& logic,
  	bool scoreboard, bool commanderScreen, std::optional<float> viewHeading, uint32_t insideTitan,
  	const nametags::Nametags::View* rangeView)
-@@ -1727,6 +1887,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
+@@ -1727,6 +1895,9 @@ void updateHud(hud::HudManager& hud, const host::HudWorld& world, game::GameWorl
  		g_playerControlMap =
  			input::ControlMaps::playerMapFor(inVehicle, t && category != t->settings().end() ? category->second : std::string());
  	}
@@ -1547,7 +1555,7 @@ index 95f94e6..f8f8100 100644
  	// The in-game HUD stays up while dead (the spawn screen is part of it);
  	// the soldier's own items have their own show variables.
  	const bool connected = world.localPlayer() >= 0;
-@@ -2526,6 +2689,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
+@@ -2526,6 +2697,23 @@ std::vector<dice::hfe::menu::MenuMap> scanMenuMaps(const Options& options)
  				std::atoi(name.substr(size, file - size - 1).c_str())});
  		}
  	}
@@ -1571,7 +1579,7 @@ index 95f94e6..f8f8100 100644
  	return maps;
  }
  
-@@ -3232,6 +3412,21 @@ int main(int argc, char** argv)
+@@ -3232,6 +3420,21 @@ int main(int argc, char** argv)
  			return 1;
  		}
  	}
@@ -1593,7 +1601,7 @@ index 95f94e6..f8f8100 100644
  	if (options.servers) {
  		// The server browser's query (fields as the game's browser asks).
  		const std::vector<std::string> fields {"hostname", "gamever", "mapname", "gametype", "gamevariant", "numplayers",
-@@ -3313,6 +3508,22 @@ int main(int argc, char** argv)
+@@ -3313,6 +3516,22 @@ int main(int argc, char** argv)
  			}
  			args.insert(args.end(), {"+modPath", session.restartModPath, "+multi", "1"});
  			std::printf("restarting with +modPath %s\n", session.restartModPath.c_str());
@@ -1616,7 +1624,7 @@ index 95f94e6..f8f8100 100644
  #if BF2142_HAS_RENDERER
  			session.window.reset();
  #endif
-@@ -4391,7 +4602,7 @@ int runGame(Options& options, Session& session)
+@@ -4391,7 +4610,7 @@ int runGame(Options& options, Session& session)
  		// What the menu calls in the game (MenuBindings.h).
  		dice::hfe::menu::MenuServices services = dice::hfe::menu::MenuServices::openSpy();
  		// The LOCAL page's search: --lan picks where it probes.
@@ -1625,7 +1633,7 @@ index 95f94e6..f8f8100 100644
  		if (options.offline) {
  			services.checkOnline = [] { return false; };
  			services.loginAccount = [](const std::string&, const std::string&) {
-@@ -4572,6 +4783,19 @@ int runGame(Options& options, Session& session)
+@@ -4572,6 +4791,19 @@ int runGame(Options& options, Session& session)
  			session.movies.takeNext();
  		}
  	}
@@ -1645,7 +1653,7 @@ index 95f94e6..f8f8100 100644
  	// The menu before any level: it runs alone until it quits or starts a
  	// game (Multiplay.createServer), which then loads like +level.
  	if (menu.loaded() && !startedGame && options.level.empty() && (!options.menuScript.empty() || (options.screenshot.empty() && options.view))) {
-@@ -4671,6 +4895,16 @@ int runGame(Options& options, Session& session)
+@@ -4671,6 +4903,16 @@ int runGame(Options& options, Session& session)
  		gameLogic.mapSize = options.mapSize;
  		std::printf("starting %s (%s, %d) with %d bots\n", options.level.c_str(), options.gameMode.c_str(), options.mapSize,
  			options.bots);
@@ -1662,7 +1670,7 @@ index 95f94e6..f8f8100 100644
  	}
  	// A game on a server: connect, answer the challenge, and wait for the
  	// server's level block (data block 2); that level loads here as for a
-@@ -5078,8 +5312,30 @@ int runGame(Options& options, Session& session)
+@@ -5078,8 +5320,30 @@ int runGame(Options& options, Session& session)
  	}
  #endif
  	// Shows how far loading got (a few frames of the loading screen).
@@ -1693,7 +1701,7 @@ index 95f94e6..f8f8100 100644
  #if BF2142_HAS_RENDERER
  		for (int i = 0; loadingScreen && i < frames; ++i) {
  			loadingScreen->frame();
-@@ -5174,9 +5430,101 @@ int runGame(Options& options, Session& session)
+@@ -5174,9 +5438,101 @@ int runGame(Options& options, Session& session)
  		// v_arg1 is "host" on the server (a local game hosts) and "client"
  		// otherwise; spawners and control points only exist on the host
  		// (on a server's game they come as its ghosts).
@@ -1798,7 +1806,7 @@ index 95f94e6..f8f8100 100644
  		if (!options.dedicated) {
  			// The level loaded (the sound manager's event 5/3, 0x007fb6c0):
  			// Sound/GameSounds.con's S_Game_* sounds (0x007fbb90), then
-@@ -5207,9 +5555,22 @@ int runGame(Options& options, Session& session)
+@@ -5207,9 +5563,22 @@ int runGame(Options& options, Session& session)
  			}
  			run("AI/AIDefaultStrategies.ai");
  			run("AI/AIDefaultStrategiesAdd.ai");
@@ -1823,7 +1831,7 @@ index 95f94e6..f8f8100 100644
  				run(areas.c_str());
  			}
  		}
-@@ -7179,6 +7540,7 @@ int runGame(Options& options, Session& session)
+@@ -7179,6 +7548,7 @@ int runGame(Options& options, Session& session)
  			setup.maxPlayers = options.maxPlayers;
  			setup.gamePort = options.hostPort;
  			setup.queryPort = options.queryPort;
@@ -1831,7 +1839,7 @@ index 95f94e6..f8f8100 100644
  			setup.contentRoot = options.gameDir; // pure with the mod's std_archive.md5 (Net/ContentCheck.h)
  			setup.modDirectory = options.modPath;
  			if (options.requireLogin) {
-@@ -7220,8 +7582,9 @@ int runGame(Options& options, Session& session)
+@@ -7220,8 +7590,9 @@ int runGame(Options& options, Session& session)
  				session.hosted->onLog = [](const std::string& line) { std::printf("host: %s\n", line.c_str()); };
  				if (session.hosted->start()) {
  					hosted = session.hosted.get();
@@ -1843,7 +1851,7 @@ index 95f94e6..f8f8100 100644
  				} else {
  					std::fprintf(stderr, "cannot host on port %u\n", options.hostPort);
  					session.hosted.reset();
-@@ -11502,6 +11865,11 @@ int runGame(Options& options, Session& session)
+@@ -11502,6 +11873,11 @@ int runGame(Options& options, Session& session)
  			return round.partBone(object, part, local);
  		};
  		sources.partLook = [&round](uint32_t object, const std::string& part) { return round.titanPartLook(object, part); };
@@ -1855,7 +1863,7 @@ index 95f94e6..f8f8100 100644
  		sources.vehicleWreckLook = [&round](uint32_t object) { return round.vehicleWreckLook(object); };
  		sources.partPose = [&round, &session, &ghostObjects](uint32_t object, const std::string& part, world::Vec3& offset,
  							   world::Vec3& rotation) {
-@@ -12314,6 +12682,26 @@ int runGame(Options& options, Session& session)
+@@ -12314,6 +12690,26 @@ int runGame(Options& options, Session& session)
  					}
  				}
  				deploymentWas = in.deployment;
@@ -1882,6 +1890,34 @@ index 95f94e6..f8f8100 100644
  				const bool done = hudManager.number("HudDone") != 0 || enterConfirms;
  				const auto action = dice::main::deploymentDoneAction(done, playerPresent, alive, g_initialDeploymentPending, me.respawnIn);
  				if ((done && alive) || action != dice::main::DeploymentDoneAction::None) {
+@@ -12417,7 +12813,7 @@ int runGame(Options& options, Session& session)
+ 				return !commRoses.shown().empty() ? "comm-rose" : inner ? inner() : nullptr;
+ 			};
+ 			viewer.onPlayerInput = [inner = viewer.onPlayerInput, &chat, &squadNameBox, &round, &session,
+-										keysWere = std::array<bool, 3> {}](const ViewerOptions::PlayerInput& in) mutable {
++										keysWere = std::array<bool, 3> {}, enterHeld = false](const ViewerOptions::PlayerInput& in) mutable {
+ 				const std::array<bool, 3> keys {in.sayAll, in.sayTeam, in.saySquad};
+ 				for (int i = 0; i < 3; ++i) {
+ 					if (keys[static_cast<size_t>(i)] && !keysWere[static_cast<size_t>(i)] && chat.typing() == Box::kNone) {
+@@ -12436,8 +12832,18 @@ int runGame(Options& options, Session& session)
+ 					ViewerOptions::PlayerInput idle;
+ 					idle.aimPitchDegrees = in.aimPitchDegrees;
+ 					inner(idle);
++					enterHeld = true;
++					return;
++				}
++				// [OpenBF2142 port] The Enter that sent the line is still down on the next frame: it opened the
++				// spawn screen (c_GIEnter) as well. It counts again once it has been let go.
++				if (enterHeld && in.deployment) {
++					ViewerOptions::PlayerInput held = in;
++					held.deployment = false;
++					inner(held);
+ 					return;
+ 				}
++				enterHeld = false;
+ 				inner(in);
+ 			};
+ 		}
 diff --git a/src/Net/Fesl.cpp b/src/Net/Fesl.cpp
 index 45f30a6..7c8a1a1 100644
 --- a/src/Net/Fesl.cpp

@@ -27,6 +27,7 @@ public class GameActivity extends SDLActivity {
     private static native int nativeInGame();
     private static native void nativePlayerStates(int[] out);
     private static native void nativeVisible(boolean visible);
+    private static native boolean nativeTextInput();
 
     private static GameActivity current;
     private FpsPad pad;
@@ -320,6 +321,7 @@ public class GameActivity extends SDLActivity {
             pad.setHeight(states[5]);
             pad.setState(states[0], states[1], states[2], states[3]);
             pad.setPlaying(inGame != 0);
+            keyboardPoll();
             ui.postDelayed(this, 50);
         }
     };
@@ -410,7 +412,25 @@ public class GameActivity extends SDLActivity {
 
     /** The Android keyboard for the game's text fields (account and soldier names, chat, Connect to IP): a plain
      *  text field with no suggestions, so every key is committed at once and reaches the game as SDL text input. */
+    private boolean keyboardShown, textInputWas;
+
+    /** The keyboard KEYS opened goes once the game stops taking text (the chat line sent or closed). */
+    private void keyboardPoll() {
+        boolean typing;
+        try {
+            typing = nativeTextInput();
+        } catch (UnsatisfiedLinkError e) {
+            return;
+        }
+        if (keyboardShown && textInputWas && !typing) {
+            keyboardShown = false;
+            sendCommand(COMMAND_TEXTEDIT_HIDE, null);
+        }
+        textInputWas = typing;
+    }
+
     void showKeyboard() {
+        keyboardShown = true;
         showTextInput(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 0, 0, 1, 1);
     }

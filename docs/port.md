@@ -103,6 +103,14 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   joining a Titan game the A25 created.
 - Bots: up to 255 (BF2142's limit; the BF2 port's 63 came from BF2). On a PC, Suez Canal 64 with 255 bots took
   47 s of CPU for 60 s of play (246 alive at once), so a phone keeps up with a few dozen.
+- The tilt flight (the touch controls' default for helicopters, which BF2142's gunships and transports all are):
+  it steers to a lean angle from the published attitude in the BF2 port's convention, pitch nose up and roll
+  right side down positive. The first version published the rewrite's own angles, which are the other way
+  round (a positive pitch lowers the nose), so the controls' corrections fed the lean and flew the aircraft into
+  the ground (the A25's log: lean 10, 23, 34, 42, 57 degrees at full input, falling at 50 m/s). The attitude
+  now comes from the vehicle's axes as the BF2 port's did.
+- Chat: the Enter that sends a line was still down on the next frame and opened the spawn screen too; it is
+  ignored until let go. The Android keyboard KEYS opened closes when the game stops taking text.
 - The flight stick: the rewrite turns a tick's summed look (5 degrees a full input, 0.15 degrees a count) into
   a gunship's roll and pitch, 1000 counts a second whatever the frame rate; the BF2 port's 11.1 counts a frame
   gave a third of the input.

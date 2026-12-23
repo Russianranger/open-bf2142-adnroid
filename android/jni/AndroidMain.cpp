@@ -191,6 +191,14 @@ JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_native
     g_visible.store(visible == JNI_TRUE);
 }
 
+// Whether the game takes typing now (a menu, the chat line): the Android keyboard KEYS opened closes when it
+// stops (SDL leaves it up: SDL_HINT_ENABLE_SCREEN_KEYBOARD is 0).
+JNIEXPORT jboolean JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativeTextInput(JNIEnv*, jclass)
+{
+    SDL_Window* window = SDL_GetKeyboardFocus();
+    return window && SDL_TextInputActive(window) ? JNI_TRUE : JNI_FALSE;
+}
+
 // The local player's situation for the touch controls (engine side: Main/AndroidState.cpp).
 void bf2142AndroidPlayerStates(int* out, int count);
 JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativePlayerStates(JNIEnv* env, jclass, jintArray out)
