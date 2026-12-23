@@ -467,6 +467,60 @@ index 0000000..3e4b3b3
 +}
 +
 +} // namespace dice::hfe::port
+diff --git a/src/Hud/Hud.cpp b/src/Hud/Hud.cpp
+index 5fea888..172efbc 100644
+--- a/src/Hud/Hud.cpp
++++ b/src/Hud/Hud.cpp
+@@ -1572,7 +1572,35 @@ int HudManager::mapMarkerAt(float x, float y) const
+ 			return it->id;
+ 		}
+ 	}
+-	return -1;
++	// [OpenBF2142 port] A fingertip is wider than a marker: on a touch screen a tap that hits none takes the
++	// nearest clickable one within 28 HUD units (BF2142_TOUCH_MARGIN on a PC; 0 there by default).
++	static const float margin = [] {
++		const char* value = std::getenv("BF2142_TOUCH_MARGIN");
++#if defined(__ANDROID__)
++		return value ? static_cast<float>(std::atof(value)) : 28.0f;
++#else
++		return value ? static_cast<float>(std::atof(value)) : 0.0f;
++#endif
++	}();
++	int nearest = -1;
++	float best = margin * margin;
++	for (const Hit& hit : m_mapHits) {
++		const float dx = std::max({hit.x0 - x, 0.0f, x - hit.x1}), dy = std::max({hit.y0 - y, 0.0f, y - hit.y1});
++		if (margin > 0 && dx * dx + dy * dy <= best) {
++			best = dx * dx + dy * dy;
++			nearest = hit.id;
++		}
++	}
++	return nearest;
++}
++
++std::vector<int> HudManager::mapMarkerIds() const
++{
++	std::vector<int> ids;
++	for (const Hit& hit : m_mapHits) {
++		ids.push_back(hit.id);
++	}
++	return ids;
+ }
+ 
+ bool HudManager::mapWorldAt(float x, float y, float& worldX, float& worldZ) const
+diff --git a/src/Hud/Hud.h b/src/Hud/Hud.h
+index 506be6c..19fbadc 100644
+--- a/src/Hud/Hud.h
++++ b/src/Hud/Hud.h
+@@ -300,6 +300,8 @@ public:
+ 	// The clickable marker at a point of the 800 x 600 screen, as last
+ 	// drawn; -1 for none.
+ 	int mapMarkerAt(float x, float y) const;
++	// [OpenBF2142 port] The clickable markers (spawn choices) of the map as last drawn.
++	std::vector<int> mapMarkerIds() const;
+ 	// The world point (x, z) under a point of the map as last drawn; false
+ 	// off the map.
+ 	bool mapWorldAt(float x, float y, float& worldX, float& worldZ) const;
 diff --git a/src/Main/AndroidState.cpp b/src/Main/AndroidState.cpp
 new file mode 100644
 index 0000000..43d19d6
@@ -590,6 +644,101 @@ index 008d332..292c0e0 100644
  target_compile_definitions(bf2142 PRIVATE BF2142_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
  target_link_libraries(bf2142 PRIVATE Console IO World Geometry Terrain Scene GameSound Game Animation Effects Stats Physics Hud Input Net SwfPlayer Voip VoipMenu Movie Platform)
  if(TARGET Render)
+diff --git a/src/Main/HostedGame.cpp b/src/Main/HostedGame.cpp
+index 1f0dd52..7acbb2c 100644
+--- a/src/Main/HostedGame.cpp
++++ b/src/Main/HostedGame.cpp
+@@ -1376,7 +1376,13 @@ void HostedGame::event(int id, const net::GameEvent& e)
+ 				}
+ 			}
+ 			if (!taken) {
+-				m_round->setSpawnChoice(player, group);
++				int point = group; // [OpenBF2142 port] the control point the group stands for (pointGroupIds)
++				for (const auto& [cp, id] : pointGroupIds()) {
++					if (id == group) {
++						point = cp;
++					}
++				}
++				m_round->setSpawnChoice(player, point);
+ 			}
+ 			client.spawnRequested = true;
+ 			break;
+@@ -3175,14 +3181,16 @@ std::vector<net::SpawnGroupInfo> HostedGame::spawnGroupsNow() const
+ 			ghosts[cp.id] = ghostOfObject(cp.object->id());
+ 		}
+ 	}
++	const std::map<int, int> groupOf = pointGroupIds();
+ 	for (int team = 1; team <= 2; ++team) {
+ 		for (const int id : m_round->spawnablePoints(team)) {
+ 			const auto ghost = ghosts.find(id);
+-			if (ghost == ghosts.end() || ghost->second == 0 || id < 0 || id > 0xff) {
++			const auto group = groupOf.find(id);
++			if (ghost == ghosts.end() || ghost->second == 0 || group == groupOf.end()) {
+ 				continue;
+ 			}
+ 			net::SpawnGroupInfo info;
+-			info.id = id;
++			info.id = group->second;
+ 			info.team = team;
+ 			info.ghost = ghost->second;
+ 			info.hasPoints = true;
+@@ -3192,6 +3200,44 @@ std::vector<net::SpawnGroupInfo> HostedGame::spawnGroupsNow() const
+ 	return out;
+ }
+ 
++// [OpenBF2142 port] Each control point's spawn group id. It is a byte on the wire, and 0xc0..0xff are the
++// squads' and vehicles' (freeSpawnGroupId), but many maps number their points past that (Cerbere Landing's
++// co-op 301..304, Suez Canal 64's 501..508), which sent a joined player no spawn groups at all: he could never
++// spawn. Those points take the lowest free ids from 1 up, in the order of their numbers. A client names a
++// point by its group (RemoteHudWorld::controlPointList), so any id works; a request is mapped back.
++std::map<int, int> HostedGame::pointGroupIds() const
++{
++	std::vector<int> ids;
++	for (const game::ControlPoint& cp : m_round->controlPoints()) {
++		ids.push_back(cp.id);
++	}
++	std::sort(ids.begin(), ids.end());
++	ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
++	std::map<int, int> out;
++	std::set<int> used;
++	for (const int id : ids) {
++		if (id >= 1 && id < 0xc0) {
++			out[id] = id;
++			used.insert(id);
++		}
++	}
++	int next = 1;
++	for (const int id : ids) {
++		if (out.count(id)) {
++			continue;
++		}
++		while (next < 0xc0 && used.count(next)) {
++			++next;
++		}
++		if (next >= 0xc0) {
++			break;
++		}
++		out[id] = next;
++		used.insert(next);
++	}
++	return out;
++}
++
+ int HostedGame::freeSpawnGroupId(const std::set<int>& taken) const
+ {
+ 	for (int id = 0xc0; id <= 0xff; ++id) {
+diff --git a/src/Main/HostedGame.h b/src/Main/HostedGame.h
+index c33a1c4..9ed8948 100644
+--- a/src/Main/HostedGame.h
++++ b/src/Main/HostedGame.h
+@@ -481,6 +481,7 @@ private:
+ 	std::map<std::pair<int, int>, int> m_squadSpawnGroups;
+ 	std::map<uint32_t, int> m_vehicleSpawnGroups;
+ 	int freeSpawnGroupId(const std::set<int>& taken) const;
++	std::map<int, int> pointGroupIds() const; // [OpenBF2142 port] control point -> spawn group id
+ 	std::map<std::tuple<int, int, int>, physics::Vec3> m_requestsSent;
+ 	void trackRequests();
+ 	void sendRadio();
 diff --git a/src/Main/MenuBindings.cpp b/src/Main/MenuBindings.cpp
 index 23e0293..d5cf08f 100644
 --- a/src/Main/MenuBindings.cpp
@@ -1172,7 +1321,7 @@ index a92fab6..6953f77 100644
  	SDL_Event event;
  	while (SDL_PollEvent(&event)) {
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..89ab1bd 100644
+index 95f94e6..f8f8100 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
 @@ -161,10 +161,22 @@
@@ -1706,6 +1855,33 @@ index 95f94e6..89ab1bd 100644
  		sources.vehicleWreckLook = [&round](uint32_t object) { return round.vehicleWreckLook(object); };
  		sources.partPose = [&round, &session, &ghostObjects](uint32_t object, const std::string& part, world::Vec3& offset,
  							   world::Vec3& rotation) {
+@@ -12314,6 +12682,26 @@ int runGame(Options& options, Session& session)
+ 					}
+ 				}
+ 				deploymentWas = in.deployment;
++				// [OpenBF2142 port] A joined game's spawn screen starts with a spawn point chosen, as a local
++				// game's does (GameWorld's first spawnable point): DONE spawns at once, and a phone need not hit a
++				// small marker first. A choice no longer on the map (a point lost) is replaced the same way.
++				if (session.client && g_remoteHud && playerPresent
++					&& dice::main::deploymentScreenShown(alive, g_deploymentOpen, g_spawnScreenHidden)) {
++					const std::vector<int> markers = hudManager.mapMarkerIds();
++					if (!markers.empty()
++						&& std::find(markers.begin(), markers.end(), g_remoteHud->chosenSpawnMarker) == markers.end()) {
++						int pick = -1;
++						for (const int id : markers) {
++							if (id >= 0 && id < kMarkerLeader && (pick < 0 || id < pick)) {
++								pick = id;
++							}
++						}
++						if (pick >= 0) {
++							g_remoteHud->chosenSpawnMarker = pick;
++							g_remoteHud->chosenSpawn = pick;
++						}
++					}
++				}
+ 				const bool done = hudManager.number("HudDone") != 0 || enterConfirms;
+ 				const auto action = dice::main::deploymentDoneAction(done, playerPresent, alive, g_initialDeploymentPending, me.respawnIn);
+ 				if ((done && alive) || action != dice::main::DeploymentDoneAction::None) {
 diff --git a/src/Net/Fesl.cpp b/src/Net/Fesl.cpp
 index 45f30a6..7c8a1a1 100644
 --- a/src/Net/Fesl.cpp

@@ -109,6 +109,12 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
 - After a death the spawn screen frees the pointer, which put the touch controls in menu mode (ESC and KEYS
   only, no SPAWN). The game now publishes that it is in a round, the spawn screen as HUD mode 1 whenever it is
   up, and any other pointer as a HUD screen.
+- A joined game's spawn: the server sent each spawn point as a spawn group with the control point's number as its
+  id, dropping numbers past 255 (a byte on the wire). Cerbere Landing's co-op points are 301..304 and Suez Canal
+  64's 501..508, so a joined player got no spawn groups and could never spawn. Those points now take free ids
+  from 1 up (`HostedGame::pointGroupIds`), mapped back on a request. A joined player's spawn screen also starts
+  with a point chosen, as a local game's does, and on a phone a tap that hits no marker takes the nearest
+  within 28 HUD units.
 - Mods: the engine searches the mod first and the base game for loose files and install-relative archives (a
   test mod mounting `mods/bf2142/...` rendered a level exactly like the base game). Mod.activateMod's restart
   (an exec) becomes, on Android, the mod written to the game folder's `.mod`, exit code 75, and the launcher
