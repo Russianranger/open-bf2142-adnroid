@@ -4,15 +4,18 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.SparseArray;
+import android.util.SparseIntArray;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 
 import java.io.File;
@@ -60,7 +63,10 @@ public class FpsPad extends View {
     /** The mode a control belongs to. */
     private static final int G_MENU = 0, G_HUD = 1, G_PLAY = 2;
     /** What a finger is: nothing, a control, the left stick, a zone touch, the HUD pointer, a MORE cell. */
-    private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5, T_SCORE = 6;
+    private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5, T_SCORE = 6,
+            T_MAP = 7;
+    /** The HUD modes the engine publishes for the scoreboard and the big map: the game keeps the mouse under them. */
+    private static final int HUD_SCORE = 9, HUD_MAP = 40;
     /** What a finger's movement does. */
     private static final int D_NONE = 0, D_LOOK = 1, D_AIM = 2, D_FLIGHT = 3, D_ROSE = 4, D_CAM = 5;
     /** The left stick's key maps. */
@@ -89,7 +95,7 @@ public class FpsPad extends View {
      *  finger, so a pedal pressed again during its key's minimum hold goes on with the same press. */
     private static final long OWN_STICK = 1L << 32, OWN_LOCK = 1L << 33, OWN_CROUCH = 1L << 34,
             OWN_SCORE = 1L << 35, OWN_ROSE = 1L << 36, OWN_HUD = 1L << 37, OWN_ALT = 1L << 38, OWN_PAD = 1L << 39,
-            OWN_PEDAL = 1L << 40;
+            OWN_PEDAL = 1L << 40, OWN_PAD_RUN = 1L << 41;
 
     // Geometry: x is a fraction of the width, y and radii fractions of the height.
     private static final float ZONE_X = 0.45f, BAR_Y = 0.20f, TAP_MOVE = 0.025f;
@@ -131,7 +137,7 @@ public class FpsPad extends View {
             "RAMP UP", "RAMP DN", "EDIT HUD"};
 
     // One-time tips (Control hints), remembered in TouchSettings.tips.
-    private static final int TIP_SPOT = 1, TIP_CROUCH = 2, TIP_MAP = 4, TIP_LOCK = 8;
+    private static final int TIP_SPOT = 1, TIP_CROUCH = 2, TIP_MAP = 4, TIP_LOCK = 8, TIP_PAD_MENU = 16, TIP_PAD_MORE = 32;
 
     /** A key or mouse button as the game sees it. */
     private static final class Key {
@@ -487,9 +493,12 @@ public class FpsPad extends View {
     /** Seat i exists, nobody sits in it, and it is not ours. */
     private boolean free(int i) { return bit(sw, i) && !bit(sw, 8 + i) && i != seat(); }
 
-    private int nextFreeSeat() {
+    private int nextFreeSeat() { return freeSeat(1); }
+
+    /** The first free seat after ours (step 1) or before it (-1), round the vehicle; -1: none. */
+    private int freeSeat(int step) {
         for (int k = 1; k <= 8; k++) {
-            int i = (seat() + k) % 8;
+            int i = (seat() + k * step + 64) % 8;
             if (free(i)) return i;
         }
         return -1;
@@ -556,6 +565,9 @@ public class FpsPad extends View {
         // HUD mode 0 with the pointer on is the game HUD itself (an attack helicopter's co-gunner keeps it
         // on); it is a clickable screen only while the scoreboard is held open
         boolean screen = (hudMode > 0 || (hudMode == 0 && scoreLatched)) && !isRose(hudMode);
+        // the scoreboard and the big map are screens for a finger (a tap closes them); a gamepad plays on under
+        // them, and its scoreboard button must stay down (0: not published yet)
+        if (padInUse && (hudMode == 0 || hudMode == HUD_SCORE || hudMode == HUD_MAP)) screen = false;
         int target = !inGame ? MODE_MENU : screen ? MODE_HUD : MODE_PLAY;
         if (target != mode) {
             // menus and HUD screens release everything; play starts fresh. The scoreboard SCORE opened stays:
@@ -565,6 +577,7 @@ public class FpsPad extends View {
             mode = target;
             sit = 0;
             pendingSit = 0;
+            if (padInUse && mode != MODE_PLAY) padPlace(w / 2f, h / 2f);
         }
         if (mode == MODE_PLAY) {
             weaponPoll();
@@ -597,6 +610,7 @@ public class FpsPad extends View {
             roseOpen = roseOverlay = questionShown = false;
             updateChain();
         }
+        padTips();
         layout();
         if (wakeHeldBack) {
             wakeHeldBack = false;
@@ -626,6 +640,7 @@ public class FpsPad extends View {
         scoreUp();
         for (Key k : keyList) k.queued = false;
         cancelSmart();
+        padSprint = false;
         drawerOpen = false;
         fanTrack = null;
         chipsTrack = null;
@@ -850,9 +865,9 @@ public class FpsPad extends View {
     private void hold(int code, long owner, long at) {
         Key k = key(code);
         if (at > k.notBefore) k.notBefore = at;
-        if (k.sent && k.owners == 0 && owner < OWN_STICK) {
-            // only the last tap's minimum hold keeps it down: a new finger press is a new press (a
-            // semi-auto or bolt-action shot), not part of the old one
+        if (k.sent && k.owners == 0 && (owner < OWN_STICK || owner == OWN_PAD)) {
+            // only the last tap's minimum hold keeps it down: a new press of a finger or a gamepad's button is
+            // a new press (a semi-auto or bolt-action shot), not part of the old one
             k.fresh |= owner;
         } else {
             k.owners |= owner;
@@ -989,9 +1004,10 @@ public class FpsPad extends View {
         roseWaitKey = 0;
         roseStep = ROSE_IDLE;
         keyboardAt = 0;
-        padWasd = 0;
-        padLtDown = padRtDown = padSprint = false;
-        padHeld.clear();
+        padSprint = padFireCut = false;
+        padHeld.clear();                                 // what its buttons held goes up below
+        padAim = padMore = -1;
+        if (hard) padRest();
         stickMask = 0;
         sector = -1;
         sprintBlocked = false;
@@ -1042,6 +1058,7 @@ public class FpsPad extends View {
         if (slot != lastPolledSlot) {
             lastPolledSlot = slot;
             aimWish = zoomed;                            // a weapon change ends a zoom wish
+            padAimAgain();
         }
         // the previous weapon for the WPN tap: the last different slot of the soldier's own weapon
         if (soldierWeapon() && bit(ww, 0) && slot != curSlot && slot != 0) {
@@ -1064,6 +1081,10 @@ public class FpsPad extends View {
                         t.fireCut = true;
                     }
                 }
+                if (padHolds(LMB)) {                     // the gamepad's trigger as well
+                    drop(LMB, OWN_PAD);
+                    padFireCut = true;
+                }
             }
         } else if (!reloading && wasReloading) {
             for (int i = 0; i < tracks.size(); i++) {
@@ -1073,6 +1094,9 @@ public class FpsPad extends View {
                     hold(LMB, t.owner, 0);
                 }
             }
+            if (padFireCut && padHolds(LMB)) hold(LMB, OWN_PAD, 0);
+            padFireCut = false;
+            padAimAgain();
         }
         wasReloading = reloading;
         if (reloadReq) {
@@ -1089,6 +1113,11 @@ public class FpsPad extends View {
                 }
             }
         }
+    }
+
+    /** A gamepad's trigger that is still held for the zoom asks for it again after a reload or a weapon change. */
+    private void padAimAgain() {
+        if (padAim >= 0 && settings.padAimHold && !zoomed && bit(ww, 1)) startAimWish(true);
     }
 
     /** R would start a reload now. */
@@ -1279,7 +1308,7 @@ public class FpsPad extends View {
 
     // overlays: commo rose, yes/no question, tips
     private boolean roseHeld() {
-        if (roseWaitKey != 0) return true;
+        if (roseWaitKey != 0 || padHolds(KQ) || padHolds(KT)) return true;
         for (int i = 0; i < tracks.size(); i++) if (tracks.valueAt(i).act == A_ROSE) return true;
         return false;
     }
@@ -1321,7 +1350,7 @@ public class FpsPad extends View {
     private void tips() {
         if (!settings.hints || (tipText != null && now < tipUntil)) return;
         tipText = null;
-        if (roseOverlay || drawerOpen) return;
+        if (roseOverlay || drawerOpen || hidden()) return;
         if (sit == FOOT && tip(TIP_MAP, "Tap the minimap for the big map")) return;
         if (visible(bSpot, A_ROSE)
                 && tip(TIP_SPOT, "SPOT: tap to spot, hold and slide to pick from the commo rose")) return;
@@ -1441,6 +1470,12 @@ public class FpsPad extends View {
             // beside BF2's centred 4:3 menus, outside the 32 dp back-gesture strips
             show(mEsc, A_TAP, ESC, "ESC", 0.055f);
             show(mKeys, A_KEYS, 0, "KEYS", 0.055f);
+        } else if (mode == MODE_HUD && hudMode == HUD_MAP) {
+            show(hEsc, A_TAP, KM, "CLOSE", 0.055f);              // so does a tap anywhere else
+            if (bit(cw, 10)) {
+                show(hYes, A_TAP, PG_UP, "YES", 0.055f);
+                show(hNo, A_TAP, PG_DN, "NO", 0.055f);
+            }
         } else if (mode == MODE_HUD) {
             show(hEsc, A_TAP, ESC, "ESC", 0.055f);
             show(hYes, A_TAP, PG_UP, "YES", 0.055f);
@@ -1574,6 +1609,8 @@ public class FpsPad extends View {
                 seatControls(false);
                 break;
         }
+        // Shift speeds the vehicle up: a light vehicle's boost, a walker's run
+        if (bit(cw, 22) && (sit == TANK || sit == CAR || sit == BOAT)) show(bBoost, A_HOLD, SHIFT, "BOOST", 0.06f);
         if (lock != LOCK_NONE) show(bTag, A_TAG, 0, LOCK_LABELS[lock], 0.045f);
         // the open MORE panel takes the controls it covers in place()
         pedalControls();
@@ -1651,6 +1688,10 @@ public class FpsPad extends View {
         if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE || e.isFromSource(InputDevice.SOURCE_MOUSE)) {
             peripheralUsed();
             return false;
+        }
+        if (padInUse && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            padInUse = false;                        // a finger took over: its own screens, no gamepad pointer
+            invalidate();
         }
         if (settings.touchMode == TouchSettings.TOUCH_HIDDEN) return false;   // SDL turns touches into clicks
         if (peripheralAt != 0 && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
@@ -1741,6 +1782,8 @@ public class FpsPad extends View {
             Btn b = hit(x, y);
             if (b != null) buttonDown(t, b);
             else if (scoreLatched) scoreDown(t);         // a swipe scrolls the scoreboard, a tap ends it
+            else if (hudMode == HUD_MAP) t.kind = T_MAP; // a tap closes the big map: the game holds the mouse
+                                                         // under it, so a click would fire
             else if (hudTrack == null && hudBtn == 0) hudPointDown(t);   // one pointer at a time
             return;
         }
@@ -1835,6 +1878,9 @@ public class FpsPad extends View {
                 break;
             case T_SCORE:
                 if (t.travel < TAP_MOVE * h) scoreUp();  // a tap (no swipe) ends SCORE; the touch is eaten
+                break;
+            case T_MAP:
+                if (t.travel < TAP_MOVE * h && hudMode == HUD_MAP) tap(KM, 0);
                 break;
             case T_ZONE:
                 // a still, quick touch on BF2's minimap also opens the big map
@@ -1943,16 +1989,13 @@ public class FpsPad extends View {
         switch (b.act) {
             case A_TAP: tap(b.key, 0); break;
             case A_KEYS: keyboard(); break;
-            case A_FIRE: fireDown(t); break;
+            case A_FIRE: fireDown(t.owner); break;
             case A_LFIRE: hold(LMB, t.owner, 0); break;
             case A_CHUTE: chuteTap(); break;
             case A_AIM: aimDown(t); break;
             case A_RMB: case A_LALT: hold(RMB, t.owner, sit == FOOT ? stopSprint() : 0); break;
-            case A_JUMP: jumpDown(t); break;
-            case A_LETGO:
-                // a ladder or grappling rope lets go on Space, a zipline only on E
-                tap(((cw >>> 20) & 3) == 1 ? KE : SPACE, 150);
-                break;
+            case A_JUMP: jumpDown(t.owner); break;
+            case A_LETGO: letGo(); break;
             case A_RELOAD: reloadStart(); break;
             case A_CROUCH: crouchDown(t); break;
             case A_DUCK:
@@ -2062,11 +2105,11 @@ public class FpsPad extends View {
         }
     }
 
-    private void fireDown(Track t) {
+    private void fireDown(long owner) {
         long at = sit == FOOT ? stopSprint() : 0;
         // a smart-AIM press younger than 220 ms: the shot waits so it is not lost in the zoom delay
         if (lastSmartRmb != 0 && now - lastSmartRmb < 220) at = Math.max(at, lastSmartRmb + 220);
-        hold(LMB, t.owner, at);
+        hold(LMB, owner, at);
         lastFirePress = now;
         if (settings.autoReload && handGun() && emptyMagazine() && !reloadReq) {
             backstopFired = true;
@@ -2084,38 +2127,47 @@ public class FpsPad extends View {
         unlockRun();
         if (stick != null && stickDeflection(stick) >= 0.8f) sprintBlocked = true;
         stickMap();
+        padSprint = false;
+        padStick();
         return down ? upAt + 60 : 0;
     }
 
     private void aimDown(Track t) {
+        t.zoomedAtDown = zoomed;
+        aimPress(settings.aimMode == TouchSettings.AIM_HOLD);
+    }
+
+    /** Asks for the zoom (hold), or for the other zoom state. */
+    private void aimPress(boolean hold) {
         long at = sit == FOOT ? stopSprint() : 0;
         if (at > 0) {
             Key k = key(RMB);
             if (at > k.notBefore) k.notBefore = at;
         }
-        t.zoomedAtDown = zoomed;
         // TOGGLE and PEEK: each touch asks for the other zoom state; while a press is still unconfirmed
         // (D != Z) that is the wish already, so hammering never flips it back
-        boolean wish = settings.aimMode == TouchSettings.AIM_HOLD || !zoomed;
+        boolean wish = hold || !zoomed;
         if (wish != aimWish || aimWish == zoomed) startAimWish(wish);
         aimReconcile();
     }
 
     private void aimUp(Track t) {
         if (settings.aimMode == TouchSettings.AIM_HOLD
-                || (settings.aimMode == TouchSettings.AIM_PEEK && !t.zoomedAtDown && now - t.t0 >= 400)) {
-            if (aimWish) startAimWish(false);
-            aimReconcile();
-        }
+                || (settings.aimMode == TouchSettings.AIM_PEEK && !t.zoomedAtDown && now - t.t0 >= 400)) aimLetGo();
     }
 
-    private void jumpDown(Track t) {
+    private void aimLetGo() {
+        if (aimWish) startAimWish(false);
+        aimReconcile();
+    }
+
+    private void jumpDown(long owner) {
         long at = 0;
         if (crouchLatch) {
             at = ctrlUpTime() + 60;                      // LeftCtrl up first, Space 60 ms after it
             setCrouchLatch(false);
         }
-        hold(SPACE, t.owner, at);
+        hold(SPACE, owner, at);
     }
 
     /** When LeftCtrl will be up if it is let go now. */
@@ -2142,12 +2194,16 @@ public class FpsPad extends View {
     /** Prone (a hold or a swipe down on CROUCH): LeftCtrl up, then Z 60 ms later. */
     private void prone(Track t) {
         t.done = true;
+        lieDown(t.owner);
+        haptic();
+    }
+
+    private void lieDown(long owner) {
         boolean ctrl = isDown(CTRL);
         long at = ctrlUpTime() + 60;
         setCrouchLatch(false);
-        drop(CTRL, t.owner);
+        drop(CTRL, owner);
         tapAt(KZ, ctrl ? at : 0);
-        haptic();
     }
 
     private void setCrouchLatch(boolean on) {
@@ -2161,9 +2217,16 @@ public class FpsPad extends View {
      *  more, because leaving an aircraft means a parachute jump. */
     private long exitHold() { return settings.exitHold + (air() ? 100 : 0); }
 
+    /** A ladder or grappling rope lets go on Space, a zipline only on E. */
+    private void letGo() { tap(((cw >>> 20) & 3) == 1 ? KE : SPACE, 150); }
+
     private void exitNow(Track t) {
         t.done = true;
         haptic();
+        exitTap();
+    }
+
+    private void exitTap() {
         tap(KE, 0);
         eCheck = E_EXIT;
         eTries = 1;
@@ -2194,8 +2257,13 @@ public class FpsPad extends View {
      *  switch is unconfirmed. */
     private void wpnTap() {
         if (slotCheck != 0) return;
+        if (settings.wpnNext) tap(KF, 0);
+        else lastWeapon();
+    }
+
+    private void lastWeapon() {
         int p = prevSlot;
-        if (!settings.wpnNext && p >= 1 && p <= 8 && bit(cw, p) && p != slot()) selectSlot(p);
+        if (p >= 1 && p <= 8 && bit(cw, p) && p != slot()) selectSlot(p);
         else tap(KF, 0);
     }
 
@@ -2346,7 +2414,8 @@ public class FpsPad extends View {
             case 1:
                 return col == 2 && !bit(cw, 13) ? 0 : CL_ALL + col;
             case 2:
-                if (col == 1 && (bit(cw, 13) || bit(cw, 11))) return 0;
+                if (col == 0 && !bit(cw, 11)) return 0;  // Caps Lock opens a commander's screen, nobody else's
+                if (col == 1) return 0;                  // BF2's new-squad key: BF2142 makes squads on the spawn screen
                 if (col == 2 && !((bit(cw, 13) || bit(cw, 12) || bit(cw, 11)) && alive())) return 0;
                 return CL_CMDR + col;
             case 3:
@@ -2365,7 +2434,6 @@ public class FpsPad extends View {
                 return 0;
             }
             case 5:
-                if (col == 0) return CL_CONSOLE;
                 if (controlMap == 4 && col == 1) return CL_RAMP_UP;     // the LCAC ramp
                 if (controlMap == 4 && col == 2) return CL_RAMP_DOWN;
                 if (col == 4) return CL_EDIT;
@@ -2857,8 +2925,27 @@ public class FpsPad extends View {
      *  it one radian, as far as the phone turned. */
     private static final float GYRO_COUNTS_PER_RADIAN = 382f;
 
-    /** Gyroscope aiming (GameActivity's sensor, in radians the phone turned since the last reading, about the
-     *  screen's up axis and its left-right axis): on foot, on ladders and in turrets, as the launcher set it;
+    /** A reading of the gyroscope: radians a second about the phone's own x and y axes (held upright: x to the
+     *  right, y up; positive is counter-clockwise seen from their ends), dt seconds after the last one. */
+    void gyroReading(int rotation, float x, float y, float dt) {
+        // the same turn about the screen's right and up axes, as the phone is held now
+        float right, up;
+        switch (rotation) {
+            case Surface.ROTATION_90: right = -y; up = x; break;
+            case Surface.ROTATION_180: right = -x; up = -y; break;
+            case Surface.ROTATION_270: right = y; up = -x; break;
+            default: right = x; up = y; break;
+        }
+        // a little dead zone against the sensor's noise when the phone is held still
+        if (Math.abs(right) < 0.015f) right = 0;
+        if (Math.abs(up) < 0.015f) up = 0;
+        // turning the phone right (clockwise from above) turns the view right; tipping its top towards you looks
+        // up (mouse down is positive y)
+        if (right != 0 || up != 0) gyro(-up * dt, -right * dt);
+    }
+
+    /** Gyroscope aiming (in radians the phone turned since the last reading, about the screen's up axis and its
+     *  left-right axis): on foot, on ladders and in turrets, as the launcher set it;
      *  never in menus, on HUD screens, in a comm rose, while the drawer is open, or where the mouse steers (cars,
      *  boats, aircraft). */
     void gyro(float yaw, float pitch) {
@@ -2881,7 +2968,7 @@ public class FpsPad extends View {
     private void sticks() {
         if (sit == HELI && stick != null && !drawerOpen) stickMap();   // the collective and yaw pulses run on time
         heliCollective();
-        boolean cam = false, any = false;
+        boolean cam = padFreeLook(), any = false;
         Track flightTrack = null;
         for (int i = 0; i < tracks.size(); i++) {
             int d = tracks.valueAt(i).drag;
@@ -2891,7 +2978,7 @@ public class FpsPad extends View {
         }
         boolean tilt = heliTilt();
         if (tilt) any = true;
-        boolean padLook = padDeflected(padRX, padRY);
+        boolean padLook = padLooks();
         if (padLook) any = true;
         if (!any || (roseOverlay && !padLook)) {
             rateActive = false;
@@ -2981,7 +3068,7 @@ public class FpsPad extends View {
             }
             wantR = tiltCurve(nx) * maxTilt;                              // right = roll right
             wantP = tiltCurve(ny) * maxTilt * (settings.invertFlight ? -1f : 1f);   // up (ny < 0) = nose down
-        } else if (padDeflected(padRX, padRY)) {
+        } else if (padLooks()) {
             wantR = tiltCurve(padRX) * maxTilt;                           // the gamepad's right stick
             wantP = tiltCurve(padRY) * maxTilt * (settings.invertFlight ? -1f : 1f);
         }
@@ -3005,229 +3092,600 @@ public class FpsPad extends View {
     }
 
     // physical controllers: a gamepad is read here (GameActivity hands its events over; the engine never sees
-    // them) and turned into the keys and mouse BF2 binds, by situation; a mouse and a keyboard go to the game
-    // as they are. Either one hides the touch controls in the automatic setting, until a finger touches.
-    private static final float PAD_DEAD = 0.12f, PAD_LOOK = 700f;
-    private float padLX, padLY, padRX, padRY, padClimb;
-    private boolean padLtDown, padRtDown, padSprint, padHatL, padHatR, padHatU, padHatD;
-    private int padWasd;
-    private float padCurX = -1, padCurY = -1;
-    private long padPointerAt, peripheralAt;
-    private final android.util.SparseIntArray padHeld = new android.util.SparseIntArray();
+    // them) and does what the launcher's Controller section gave its buttons (PadMap): the keys and mouse buttons
+    // the game binds, through the press engine above. Its left stick reaches the game as an axis (padStick). A
+    // mouse and a keyboard go to the game as they are. Any of them hides the touch controls in the automatic
+    // setting, until a finger touches.
+    /** Mouse counts per second on foot at full stick and 100 %: 150 degrees a second, up and down 0.7 of it. */
+    private static final float PAD_LOOK = 1000f, PAD_LOOK_Y = 0.7f;
+    /** The pointer's speed at full stick, screen heights a second: in menus and on HUD screens, and on a rose. */
+    private static final float PAD_POINTER = 1.3f, PAD_ROSE = 0.65f;
+    /** MORE_SCORE: held longer than this it is the scoreboard. */
+    private static final long PAD_HOLD_MS = 220;
+    private static final int HUD_COMMANDER = 15, NO_PAD = Integer.MIN_VALUE;
+    private long peripheralAt;
+    private boolean padInUse;                 // a gamepad was used last (not a finger, a mouse or a keyboard)
+    private int padDevice = NO_PAD;           // its device id, and where its driver put things (padSetup)
+    private int padAxisX = MotionEvent.AXIS_Z, padAxisY = MotionEvent.AXIS_RZ;
+    private int[] padLeftAxes = {MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE},
+            padRightAxes = {MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS};
+    private boolean padAxisTriggers = true, padHat = true, padRestsLow;
+    private int padMoved;                      // resting low: the triggers that have moved (1 left, 2 right)
+    private float padLX, padLY, padRX, padRY;  // past the dead zone, -1..1, down positive
+    private int padDown;                       // the buttons that are down (bit PadMap.A...)
+    private final SparseIntArray padHeld = new SparseIntArray();   // button: the key it holds until it is let go
+    private int padAim = -1, padMore = -1;     // the button that aims; the one that may become the scoreboard
+    private long padMoreAt;
+    private boolean padSprint, padFireCut;     // the sprint toggle; FIRE let go of LMB for a reload
+    private float padClimb, padForward, padRight;                  // the altitude hold's climb; what the game was sent
+    private float padX, padY, padScroll;       // the pointer in menus and on HUD screens
+    private long padPointerAt, padBrowseAt;
+    private int padCol, padRow;                // the cell of MORE the gamepad is on
+    private boolean padStickWaits;             // the stick still walked when MORE opened: it picks nothing until centred
+    private final Path arrow = new Path();
 
+    /** The touch controls are not shown (what a gamepad needs to see still is: its pointer, MORE, tips). */
     boolean hidden() {
         return settings.touchMode == TouchSettings.TOUCH_HIDDEN
                 || (settings.touchMode == TouchSettings.TOUCH_AUTO && peripheralAt != 0);
     }
 
-    /** A gamepad, mouse or keyboard was used. */
-    void peripheralUsed() {
+    private void hideTouch() {
         if (peripheralAt == 0 && settings.touchMode == TouchSettings.TOUCH_AUTO) {
             peripheralAt = SystemClock.uptimeMillis();
             invalidate();
         }
     }
 
-    private static boolean padDeflected(float x, float y) {
-        return Math.abs(x) > PAD_DEAD || Math.abs(y) > PAD_DEAD;
+    /** A mouse or keyboard was used. */
+    void peripheralUsed() {
+        hideTouch();
+        padInUse = false;
     }
 
-    /** Dead zone, then 0.3u + 0.7u^3 (fine aim near the centre). */
-    private static float padCurve(float v) {
-        float a = Math.abs(v);
-        if (a < PAD_DEAD) return 0f;
-        float u = Math.min(1f, (a - PAD_DEAD) / (1f - PAD_DEAD));
-        return Math.signum(v) * (0.3f * u + 0.7f * u * u * u);
+    private void padUsed() {
+        hideTouch();
+        if (padInUse) return;
+        padInUse = true;
+        if (w <= 0 || h <= 0) return;
+        poll();                                          // a scoreboard or map a finger opened is no screen now
+        if (mode != MODE_PLAY) padPlace(w / 2f, h / 2f);
+    }
+
+    /** The gamepad went away (switched off, out of reach, an empty battery): nothing it held stays down. */
+    void gamepadGone(int device) {
+        if (device != padDevice) return;
+        now = SystemClock.uptimeMillis();
+        padRest();
+        padDevice = NO_PAD;
+        padInUse = false;
+        peripheralAt = 0;                                // the touch controls are back
+        service();
+        invalidate();
+    }
+
+    /** Sticks centred, buttons up, whatever the gamepad really does (it went away, or the window lost focus). */
+    private void padRest() {
+        padDown = 0;
+        padLX = padLY = padRX = padRY = 0;
+        padSprint = padFireCut = false;
+        padMore = -1;
+        if (padAim >= 0 && settings.padAimHold) aimLetGo();
+        padAim = -1;
+        padHeld.clear();
+        dropOwner(OWN_PAD);
+        padStick();
+    }
+
+    /** Which axes a pad's right stick and triggers are on: drivers differ. Z and RZ are the right stick on most;
+     *  a pad that has RX and RY too and no trigger axes has the stick there and its triggers on Z and RZ (Xbox
+     *  style pads Android has no layout file for), at rest at the low end. */
+    private void padSetup(InputDevice d) {
+        if (d == null || d.getId() == padDevice) return;
+        padDevice = d.getId();
+        boolean z = padHasAxes(d, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ), rx = padHasAxes(d, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY);
+        boolean named = padHasAxes(d, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER)
+                || padHasAxes(d, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS);
+        boolean swapped = z && rx && !named;
+        padAxisX = swapped || !z ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z;
+        padAxisY = swapped || !z ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ;
+        padLeftAxes = swapped ? new int[] {MotionEvent.AXIS_Z} : new int[] {MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE};
+        padRightAxes = swapped ? new int[] {MotionEvent.AXIS_RZ} : new int[] {MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS};
+        padAxisTriggers = named || swapped;
+        padRestsLow = swapped && d.getMotionRange(MotionEvent.AXIS_Z).getMin() < 0;
+        padMoved = 0;
+        padHat = padHasAxes(d, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y);
+        GameActivity.log("[pad] " + d.getName() + ": right stick on " + (padAxisX == MotionEvent.AXIS_Z ? "Z/RZ" : "RX/RY")
+                + ", triggers " + (swapped ? "on Z/RZ" : named ? "on their own axes" : "as buttons")
+                + ", d-pad " + (padHat ? "as a hat" : "as buttons"));
+    }
+
+    private static boolean padHasAxes(InputDevice d, int a, int b) {
+        return d.getMotionRange(a) != null && d.getMotionRange(b) != null;
+    }
+
+    private float padTrigger(MotionEvent e, int[] axes, int which) {
+        float v = 0;
+        for (int a : axes) {
+            float x = e.getAxisValue(a);
+            if (padRestsLow) {
+                if (x != 0) padMoved |= which;           // Android reports 0 until it has: not a half pull
+                x = (padMoved & which) != 0 ? (x + 1f) / 2f : 0f;
+            }
+            v = Math.max(v, x);
+        }
+        return v;
+    }
+
+    /** Sticks, triggers and the d-pad where it is a hat. */
+    boolean gamepadMotion(MotionEvent e) {
+        if (editor != null) return true;                 // swallowed while EDIT HUD is open
+        now = SystemClock.uptimeMillis();
+        padSetup(e.getDevice());
+        float dead = settings.padDead / 100f;
+        float[] l = PadMap.stick(e.getAxisValue(MotionEvent.AXIS_X), e.getAxisValue(MotionEvent.AXIS_Y), dead);
+        float[] r = PadMap.stick(e.getAxisValue(padAxisX), e.getAxisValue(padAxisY), dead);
+        if (l[0] != 0 || l[1] != 0 || r[0] != 0 || r[1] != 0) padUsed();   // a stick's jitter at rest is no use
+        padLX = l[0];
+        padLY = l[1];
+        padRX = r[0];
+        padRY = r[1];
+        if (padAxisTriggers) {
+            padButton(PadMap.LT, padTrigger(e, padLeftAxes, 1) > (padIs(PadMap.LT) ? 0.25f : 0.35f));
+            padButton(PadMap.RT, padTrigger(e, padRightAxes, 2) > (padIs(PadMap.RT) ? 0.25f : 0.35f));
+        }
+        if (padHat) {
+            float x = e.getAxisValue(MotionEvent.AXIS_HAT_X), y = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            padButton(PadMap.LEFT, x < -0.5f);
+            padButton(PadMap.RIGHT, x > 0.5f);
+            padButton(PadMap.UP, y < -0.5f);
+            padButton(PadMap.DOWN, y > 0.5f);
+        }
+        service();
+        invalidate();
+        return true;
+    }
+
+    /** Buttons; false: a key that is none of a gamepad's (volume), for Android. */
+    boolean gamepadKey(KeyEvent e) {
+        int b = padIndex(e.getKeyCode());
+        if (b < 0) return KeyEvent.isGamepadButton(e.getKeyCode());
+        if (editor != null) return true;
+        int action = e.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return true;
+        now = SystemClock.uptimeMillis();
+        padSetup(e.getDevice());
+        // most pads report the triggers both ways: the axis decides
+        if ((b == PadMap.LT || b == PadMap.RT) && padAxisTriggers) return true;
+        padButton(b, action == KeyEvent.ACTION_DOWN);    // a key repeat changes nothing
+        service();
+        invalidate();
+        return true;
+    }
+
+    /** The button of a key (PadMap.A...), or -1. BACK is the View button of the pads that have no SELECT
+     *  (GameActivity sends it here only from those). */
+    private static int padIndex(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_BUTTON_A: return PadMap.A;
+            case KeyEvent.KEYCODE_BUTTON_B: return PadMap.B;
+            case KeyEvent.KEYCODE_BUTTON_X: return PadMap.X;
+            case KeyEvent.KEYCODE_BUTTON_Y: return PadMap.Y;
+            case KeyEvent.KEYCODE_BUTTON_L1: return PadMap.LB;
+            case KeyEvent.KEYCODE_BUTTON_R1: return PadMap.RB;
+            case KeyEvent.KEYCODE_BUTTON_L2: return PadMap.LT;
+            case KeyEvent.KEYCODE_BUTTON_R2: return PadMap.RT;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return PadMap.LS;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return PadMap.RS;
+            case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_BUTTON_SELECT: return PadMap.VIEW;
+            case KeyEvent.KEYCODE_BUTTON_START: return PadMap.START;
+            case KeyEvent.KEYCODE_DPAD_UP: return PadMap.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return PadMap.DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return PadMap.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return PadMap.RIGHT;
+            default: return -1;
+        }
+    }
+
+    private boolean padIs(int b) { return (padDown >>> b & 1) != 0; }
+
+    private boolean typing;
+
+    /** The game takes typing now: a menu, or the chat line in play. */
+    void setTyping(boolean on) { typing = on; }
+
+    private void padButton(int b, boolean down) {
+        if (padIs(b) == down) return;
+        padDown ^= 1 << b;
+        if (!down) {
+            padLift(b);
+            return;
+        }
+        padUsed();
+        if (mode != MODE_PLAY) padScreenPress(b);
+        else if (typing) padChatPress(b);
+        else if (scoreLatched) scoreUp();                // SCORE from MORE: any button ends it
+        else if (drawerOpen) padDrawerPress(b);
+        else padPlayPress(b);
+    }
+
+    /** The button holds the key until it is let go. */
+    private void padHold(int b, int key, long at) {
+        padHeld.put(b, key);
+        hold(key, OWN_PAD, at);
+    }
+
+    /** A button of the gamepad holds the key. */
+    private boolean padHolds(int key) { return padHeld.indexOfValue(key) >= 0; }
+
+    /** The button lets go, whatever it did when it went down (the seat or the screen may be another by now). */
+    private void padLift(int b) {
+        if (padMore == b) {                              // let go before it was the scoreboard
+            padMore = -1;
+            if (mode == MODE_PLAY) padDrawer(true);
+        }
+        if (padAim == b) {
+            padAim = -1;
+            if (settings.padAimHold) aimLetGo();
+        }
+        int key = padHeld.get(b, 0);
+        if (key == 0) return;
+        padHeld.delete(b);
+        if (!padHolds(key)) release(key, OWN_PAD);       // two buttons may hold the same key
+    }
+
+    /** The chat line is open: A or X sends it, B or Start closes it, Y brings the keyboard back. */
+    private void padChatPress(int b) {
+        if (b == PadMap.A || b == PadMap.X) tap(ENTER, 0);
+        else if (b == PadMap.B || b == PadMap.START) tap(ESC, 0);
+        else if (b == PadMap.Y) keyboard();
+    }
+
+    /** In play: what the launcher's Controller section gave the button here. */
+    private void padPlayPress(int b) {
+        if (padHolds(TAB) && (b == PadMap.UP || b == PadMap.DOWN)) {
+            wheel(b == PadMap.UP ? 1 : -1);              // under the scoreboard: its lists scroll
+            return;
+        }
+        PadMap.Action a = settings.pad.action(b, kind() == 3);
+        switch (a) {
+            case FIRE:
+                if (padHolds(KQ) || padHolds(KT)) padRoseSend();   // a click would send the entry a second time
+                else {
+                    padHeld.put(b, LMB);
+                    fireDown(OWN_PAD);
+                }
+                break;
+            case AIM:
+                if (zooms()) {
+                    padAim = b;
+                    aimPress(settings.padAimHold);
+                } else {
+                    padHold(b, RMB, sit == FOOT ? stopSprint() : 0);
+                }
+                break;
+            case JUMP:
+                if (sit == DEAD) tap(ENTER, 0);          // the spawn screen
+                else if (sit == SKYDIVE) chuteTap();
+                else if (sit == LADDER) letGo();
+                else {
+                    padHeld.put(b, SPACE);
+                    jumpDown(OWN_PAD);
+                }
+                break;
+            case CROUCH:
+                padSprint = false;
+                unlockRun();
+                if (pose() == 2) tap(KZ, 0);             // prone: gets up
+                else if (settings.crouchToggle) setCrouchLatch(!crouchLatch);
+                else padHold(b, CTRL, 0);
+                break;
+            case PRONE:
+                padSprint = false;
+                lieDown(OWN_PAD);
+                break;
+            case SPRINT:
+                if (zoomed) {
+                    padHold(b, SHIFT, 0);                // nobody sprints zoomed: Shift steadies a stabilised scope
+                    break;
+                }
+                padSprint = !padSprint;                  // on while the stick points ahead (padStick)
+                if (padSprint) setCrouchLatch(false);
+                break;
+            case BOOST: padHold(b, SHIFT, 0); break;
+            case RELOAD:
+                if (handGun()) reloadStart();
+                else tap(KR, 0);
+                break;
+            case USE:
+                if (kind() == 3) exitTap();
+                else if (bit(pw, 13)) enterTap();
+                else tap(KE, 0);
+                break;
+            case NEXT_WEAPON: tap(KF, 0); break;
+            case LAST_WEAPON:
+                if (slotCheck == 0) lastWeapon();
+                break;
+            case FLARES: tap(bit(pw, 11) ? KX : KR, 0); break;   // a seat without them may have a gun to reload
+            case NEXT_SEAT: padSeat(1); break;
+            case PREV_SEAT: padSeat(-1); break;
+            case LOOK: padHold(b, CTRL, 0); break;
+            case CAMERA: tap(KC, 0); break;
+            case KIT: tap(KG, 0); break;
+            case RADIO: padHold(b, KQ, 0); break;
+            case ORDERS: padHold(b, KT, 0); break;
+            case MAP: tap(KM, 0); break;
+            case MAP_ZOOM: tap(KN, 0); break;
+            case MORE: padDrawer(true); break;
+            case SCORE: padHold(b, TAB, 0); break;
+            case MORE_SCORE:
+                padMore = b;
+                padMoreAt = now;
+                break;
+            case SPAWN: tap(ENTER, 0); break;
+            case COMMANDER: tap(CAPS, 0); break;
+            case YES: tap(PG_UP, 0); break;
+            case NO: tap(PG_DN, 0); break;
+            case MENU: tap(ESC, 0); break;
+            default:
+                if (a.slot() > 0 && bit(cw, a.slot())) pickSlot(a.slot());
+                break;
+        }
+    }
+
+    /** The right mouse button zooms the weapon in hand (smart AIM); elsewhere it fires or does something else
+     *  while it is held. */
+    private boolean zooms() { return bit(ww, 1) && !bit(ww, 5) && (sit < TANK || sit == PASSENGER || !bit(pw, 10)); }
+
+    private void padSeat(int step) {
+        int i = freeSeat(step);
+        if (i >= 0) selectSeat(i);
+    }
+
+    /** FIRE while a rose is open sends the entry under the pointer now: the game picks it when Q / T goes up. */
+    private void padRoseSend() {
+        for (int b = 0; b < PadMap.BUTTONS; b++) {
+            int key = padHeld.get(b, 0);
+            if (key == KQ || key == KT) padLift(b);
+        }
+    }
+
+    /** In menus and on HUD screens (spawn, squad and commander screen, end of the round). */
+    private void padScreenPress(int b) {
+        boolean menu = mode == MODE_MENU, commander = !menu && hudMode == HUD_COMMANDER;
+        if (!menu && bit(cw, 10) && (b == PadMap.UP || b == PadMap.DOWN)) {
+            tap(b == PadMap.UP ? PG_UP : PG_DN, 0);      // a question waits (padTips says so)
+            return;
+        }
+        switch (b) {
+            case PadMap.A: case PadMap.RT: padHold(b, LMB, 0); break;
+            case PadMap.B: tap(commander ? CAPS : ESC, 0); break;
+            case PadMap.X: tap(ENTER, 0); break;
+            case PadMap.Y:
+                if (menu) keyboard();
+                else padHold(b, RMB, 0);
+                break;
+            case PadMap.LT:
+                if (!menu) padHold(b, RMB, 0);
+                break;
+            case PadMap.LB: wheel(menu ? 3 : -1); break;       // lists up; the commander's map: out
+            case PadMap.RB: wheel(menu ? -3 : 1); break;
+            case PadMap.RS: keyboard(); break;
+            case PadMap.VIEW:
+                if (!menu) padHold(b, TAB, 0);
+                break;
+            case PadMap.START: tap(ESC, 0); break;
+            // the commander's zoomed view moves with the walking keys
+            case PadMap.UP: padHold(b, commander ? KW : UP, 0); break;
+            case PadMap.DOWN: padHold(b, commander ? KS : DOWN, 0); break;
+            case PadMap.LEFT: padHold(b, commander ? KA : KeyEvent.KEYCODE_DPAD_LEFT, 0); break;
+            case PadMap.RIGHT: padHold(b, commander ? KD : KeyEvent.KEYCODE_DPAD_RIGHT, 0); break;
+            default: break;
+        }
+    }
+
+    private static void wheel(int steps) { GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, steps, false); }
+
+    // MORE with a gamepad: the d-pad or the left stick picks a cell, A presses it
+    private void padDrawer(boolean open) {
+        setDrawer(open);
+        padBrowseAt = 0;
+        padStickWaits = padLX != 0 || padLY != 0;
+        if (!open) return;
+        if (bit(cw, 10)) {                               // a question waits: straight to YES, NO beside it
+            padCol = 3;
+            padRow = 2;
+        } else if (padCell(padCol, padRow) == 0) {
+            padCol = padRow = 0;
+        }
+    }
+
+    /** cell() for the gamepad: EDIT HUD is for fingers only. */
+    private int padCell(int col, int row) {
+        if (col < 0 || col >= CELL_X.length || row < 0 || row >= CELL_Y.length) return 0;
+        int cl = cell(col, row);
+        return cl == CL_EDIT ? 0 : cl;
+    }
+
+    private void padDrawerPress(int b) {
+        switch (b) {
+            case PadMap.A: {
+                int cl = padCell(padCol, padRow);
+                int key = cl == CL_HORN ? LMB : cl == CL_RAMP_UP ? UP : cl == CL_RAMP_DOWN ? DOWN : cl == CL_SQ_ROSE ? KT : 0;
+                if (key != 0) padHold(b, key, 0);        // down as long as A is
+                if (cl == CL_SQ_ROSE || (key == 0 && cl != 0 && cellAct(null, cl))) setDrawer(false);
+                break;
+            }
+            case PadMap.B: case PadMap.VIEW: case PadMap.START: setDrawer(false); break;
+            case PadMap.UP: case PadMap.DOWN: case PadMap.LEFT: case PadMap.RIGHT: break;    // padBrowse
+            default:                                     // FIRE cannot wait: any other button closes MORE and acts
+                setDrawer(false);
+                padPlayPress(b);
+                break;
+        }
+    }
+
+    /** A step when the stick or the d-pad is pushed, then more while it stays there. */
+    private void padBrowse() {
+        if (padLX == 0 && padLY == 0) padStickWaits = false;
+        int dx = (padIs(PadMap.RIGHT) ? 1 : 0) - (padIs(PadMap.LEFT) ? 1 : 0);
+        int dy = (padIs(PadMap.DOWN) ? 1 : 0) - (padIs(PadMap.UP) ? 1 : 0);
+        if (dx == 0 && dy == 0 && !padStickWaits) {
+            if (Math.abs(padLX) > 0.5f && Math.abs(padLX) >= Math.abs(padLY)) dx = padLX > 0 ? 1 : -1;
+            else if (Math.abs(padLY) > 0.5f) dy = padLY > 0 ? 1 : -1;
+        }
+        if (dx == 0 && dy == 0) {
+            padBrowseAt = 0;
+            return;
+        }
+        if (now < padBrowseAt) return;
+        padBrowseAt = now + (padBrowseAt == 0 ? 350 : 130);
+        padMove(dx, dx != 0 ? 0 : dy);
+        invalidate();
+    }
+
+    /** To the next cell that has something in it: along the row, or to the nearest one in the next row. */
+    private void padMove(int dx, int dy) {
+        if (dx != 0) {
+            for (int c = padCol + dx; c >= 0 && c < CELL_X.length; c += dx) {
+                if (padCell(c, padRow) == 0) continue;
+                padCol = c;
+                return;
+            }
+            return;
+        }
+        for (int r = padRow + dy; r >= 0 && r < CELL_Y.length; r += dy) {
+            for (int d = 0; d < CELL_X.length; d++) {
+                int c = padCell(padCol - d, r) != 0 ? padCol - d : padCol + d;
+                if (padCell(c, r) == 0) continue;
+                padCol = c;
+                padRow = r;
+                return;
+            }
+        }
+    }
+
+    /** The left stick in play. The game takes it as an axis beside W/A/S/D (AndroidState.h's pad stick), so a part
+     *  push walks, steers or climbs in part; Shift is down while the sprint toggle is on and the stick points
+     *  ahead. Everywhere else it is centred for the game: there it moves the pointer, or goes through MORE. */
+    private void padStick() {
+        float forward = 0, right = 0;
+        boolean run = false;
+        padClimb = 0;
+        if (padLX == 0 && padLY == 0) padSprint = false;     // the sprint toggle ends when standing
+        if (mode == MODE_PLAY && !drawerOpen && editor == null) {
+            forward = -padLY;
+            right = padLX;
+            if (sit == HELI || sit == JET) {
+                // a push that is mostly one way leaves the other axis alone, as on the touch stick
+                if (Math.abs(right) > 1.8f * Math.abs(forward)) forward = 0;
+                else if (Math.abs(forward) > 1.8f * Math.abs(right)) right = 0;
+                if (altitudeHold()) {
+                    padClimb = forward;                      // heliCollective presses W / S
+                    forward = 0;
+                }
+            }
+            run = padSprint && sit == FOOT && forward > 0.5f && forward > Math.abs(right);
+        }
+        if (run) hold(SHIFT, OWN_PAD_RUN, 0);
+        else release(SHIFT, OWN_PAD_RUN);
+        if (forward == padForward && right == padRight) return;
+        padForward = forward;
+        padRight = right;
+        GameActivity.padStick(forward, right);
     }
 
     /** Mouse counts per second for the right stick, as the touch aim and flight sticks send them. */
     private float[] padLookRate() {
-        float rate, yScale = 1f;
-        switch (sit) {
-            case TANK: case CAR: case BOAT: case GUNNER: case PASSENGER:
-                rate = AIM_RATE_LAND * settings.turret / 100f;
-                yScale = settings.turretVertical / 100f;
-                break;
-            case JET:
-                rate = FLIGHT_RATE * settings.flight / 100f;
-                yScale = settings.invertFlight ? -1f : 1f;
-                break;
-            case HELI:
-                rate = FLIGHT_RATE * settings.flight / 100f;
-                yScale = settings.invertFlight ? 1f : -1f;              // pushed up = nose down
-                break;
-            default:
-                rate = PAD_LOOK * settings.look / 100f;
-                if (bit(ww, 2)) rate = rate * settings.zoomLook / 100f;
-                break;
+        float rate, y = settings.padInvertY ? -1f : 1f, k = PadMap.curve(padRX, padRY);
+        if (roseOverlay) {                                   // the rose's pointer, in pixels
+            rate = PAD_ROSE * h;
+            y = 1f;
+        } else if (sit == HELI || sit == JET) {
+            rate = FLIGHT_RATE * settings.flight / 100f;
+            // pushed up = nose down: a helicopter lowers its nose on mouse down, a jet on mouse up
+            if (!padFreeLook()) y = (settings.invertFlight ? 1f : -1f) * (sit == JET ? -1f : 1f);
+        } else if (sit >= TANK) {
+            rate = AIM_RATE_LAND * settings.turret / 100f;
+            y *= settings.turretVertical / 100f;
+        } else {
+            rate = PAD_LOOK * settings.padLook / 100f * (bit(ww, 2) ? settings.zoomLook / 100f : 1f);
+            y *= PAD_LOOK_Y;
         }
-        if (roseOverlay) {                                              // the rose's pointer
-            rate = PAD_LOOK;
-            yScale = 1f;
-        }
-        return new float[] {padCurve(padRX) * rate, padCurve(padRY) * rate * yScale};
+        return new float[] {padRX * k * rate, padRY * k * rate * y};
     }
 
-    /** Sticks and triggers (and a d-pad reported as a hat). */
-    boolean gamepadMotion(MotionEvent e) {
-        if (editor != null) return true;                 // swallowed while EDIT HUD is open
-        now = SystemClock.uptimeMillis();
-        peripheralUsed();
-        padLX = e.getAxisValue(MotionEvent.AXIS_X);
-        padLY = e.getAxisValue(MotionEvent.AXIS_Y);
-        float rx = e.getAxisValue(MotionEvent.AXIS_Z), ry = e.getAxisValue(MotionEvent.AXIS_RZ);
-        if (rx == 0 && ry == 0) {
-            rx = e.getAxisValue(MotionEvent.AXIS_RX);
-            ry = e.getAxisValue(MotionEvent.AXIS_RY);
-        }
-        padRX = rx;
-        padRY = ry;
-        padTrigger(false, Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)));
-        padTrigger(true, Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)));
-        float hx = e.getAxisValue(MotionEvent.AXIS_HAT_X), hy = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
-        padHat(hx < -0.5f, KeyEvent.KEYCODE_DPAD_LEFT);
-        padHat(hx > 0.5f, KeyEvent.KEYCODE_DPAD_RIGHT);
-        padHat(hy < -0.5f, KeyEvent.KEYCODE_DPAD_UP);
-        padHat(hy > 0.5f, KeyEvent.KEYCODE_DPAD_DOWN);
-        padLeftStick();
-        service();
-        invalidate();
-        return true;
-    }
+    /** The gamepad's free look: a pilot's right stick turns the camera while it is held, not the aircraft. */
+    private boolean padFreeLook() { return (sit == HELI || sit == JET) && padHolds(CTRL); }
 
-    private void padHat(boolean on, int code) {
-        boolean was = code == KeyEvent.KEYCODE_DPAD_LEFT ? padHatL : code == KeyEvent.KEYCODE_DPAD_RIGHT ? padHatR
-                : code == KeyEvent.KEYCODE_DPAD_UP ? padHatU : padHatD;
-        if (on == was) return;
-        if (code == KeyEvent.KEYCODE_DPAD_LEFT) padHatL = on;
-        else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) padHatR = on;
-        else if (code == KeyEvent.KEYCODE_DPAD_UP) padHatU = on;
-        else padHatD = on;
-        padButton(code, on);
-    }
+    private boolean padLooks() { return padRX != 0 || padRY != 0; }
 
-    /** RT fires (LMB), LT aims (RMB); in menus and screens RT clicks. */
-    private void padTrigger(boolean right, float v) {
-        boolean was = right ? padRtDown : padLtDown;
-        boolean on = was ? v > 0.35f : v > 0.5f;
-        if (on == was) return;
-        if (right) padRtDown = on;
-        else padLtDown = on;
-        int code = right ? LMB : RMB;
-        if (on) hold(code, OWN_PAD, 0);
-        else release(code, OWN_PAD);
-    }
-
-    /** Buttons and the d-pad. */
-    boolean gamepadKey(KeyEvent e) {
-        if (editor != null) return true;
-        int action = e.getAction();
-        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return true;
-        if (action == KeyEvent.ACTION_DOWN && e.getRepeatCount() > 0) return true;
-        now = SystemClock.uptimeMillis();
-        peripheralUsed();
-        padButton(e.getKeyCode(), action == KeyEvent.ACTION_DOWN);
-        service();
-        invalidate();
-        return true;
-    }
-
-    private static final int PAD_WHEEL = -1, PAD_SPRINT = -2;
-
-    private void padButton(int code, boolean down) {
-        if (!down) {
-            int key = padHeld.get(code, 0);
-            padHeld.delete(code);
-            if (key > 0) release(key, OWN_PAD);
-            return;
-        }
-        int key = padKeyFor(code);
-        if (key == PAD_WHEEL) {
-            GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, -1, false);   // the next weapon
-        } else if (key == PAD_SPRINT) {
-            padSprint = !padSprint;
-            padLeftStick();
-        } else if (key > 0) {
-            padHeld.put(code, key);
-            hold(key, OWN_PAD, 0);
-        }
-    }
-
-    private int padKeyFor(int code) {
-        boolean play = mode == MODE_PLAY;
-        switch (code) {
-            case KeyEvent.KEYCODE_BUTTON_A: return play ? SPACE : LMB;
-            case KeyEvent.KEYCODE_BUTTON_B: return play ? CTRL : ESC;
-            case KeyEvent.KEYCODE_BUTTON_X: return play ? KR : ENTER;
-            case KeyEvent.KEYCODE_BUTTON_Y: return play ? KE : RMB;
-            case KeyEvent.KEYCODE_BUTTON_L1: return play ? KQ : 0;
-            case KeyEvent.KEYCODE_BUTTON_R1: return play ? (sit == FOOT ? PAD_WHEEL : KF) : 0;
-            case KeyEvent.KEYCODE_BUTTON_L2: return RMB;                // pads that report the triggers as buttons
-            case KeyEvent.KEYCODE_BUTTON_R2: return LMB;
-            case KeyEvent.KEYCODE_BUTTON_THUMBL: return play ? PAD_SPRINT : 0;
-            case KeyEvent.KEYCODE_BUTTON_THUMBR: return play ? KC : 0;
-            case KeyEvent.KEYCODE_BUTTON_START: return ESC;
-            case KeyEvent.KEYCODE_BUTTON_SELECT: return TAB;
-            case KeyEvent.KEYCODE_DPAD_UP: return play ? KZ : UP;
-            case KeyEvent.KEYCODE_DPAD_DOWN: return play ? KG : DOWN;
-            case KeyEvent.KEYCODE_DPAD_LEFT: return play ? KT : KeyEvent.KEYCODE_DPAD_LEFT;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: return play ? KM : KeyEvent.KEYCODE_DPAD_RIGHT;
-            default: return 0;
-        }
-    }
-
-    /** The left stick: W/A/S/D on foot and in vehicles (sprint while toggled); in a helicopter in tilt mode,
-     *  yaw and the climb rate of the altitude hold. Elsewhere it moves the pointer (padPointer). */
-    private void padLeftStick() {
-        int want = 0;
-        padClimb = 0;
-        if (mode == MODE_PLAY && !drawerOpen) {
-            float x = padLX, y = padLY;
-            if (sit == HELI && altitudeHold()) {
-                padClimb = -y;                                          // pushed up = climb
-                if (Math.abs(x) > 0.4f) want |= x > 0 ? K_D : K_A;
-            } else {
-                if (y < ((padWasd & K_W) != 0 ? -0.3f : -0.4f)) want |= K_W;
-                if (y > ((padWasd & K_S) != 0 ? 0.3f : 0.4f)) want |= K_S;
-                if (x < ((padWasd & K_A) != 0 ? -0.3f : -0.4f)) want |= K_A;
-                if (x > ((padWasd & K_D) != 0 ? 0.3f : 0.4f)) want |= K_D;
-                if ((want & K_W) != 0 && padSprint && sit == FOOT) want |= K_SHIFT;
-            }
-        }
-        if ((want & (K_W | K_A | K_S | K_D)) == 0) padSprint = false;   // the sprint toggle ends when standing
-        final int[] bits = {K_W, K_A, K_S, K_D, K_SHIFT};
-        final int[] codes = {KW, KA, KS, KD, SHIFT};
-        for (int i = 0; i < bits.length; i++) {
-            boolean on = (want & bits[i]) != 0, was = (padWasd & bits[i]) != 0;
-            if (on && !was) hold(codes[i], OWN_PAD, 0);
-            else if (!on && was) release(codes[i], OWN_PAD);
-        }
-        padWasd = want;
-    }
-
-    /** Menus and in-game screens: either stick moves the pointer (absolute in menus, where the game shows
-     *  its cursor; by mouse delta on the spawn and commander screens). */
+    /** Menus and HUD screens: the left stick moves the pointer, the right one scrolls the list under it (and
+     *  zooms the commander's map there). */
     private void padPointer() {
-        float x = Math.abs(padRX) > Math.abs(padLX) ? padRX : padLX;
-        float y = Math.abs(padRY) > Math.abs(padLY) ? padRY : padLY;
-        if (!padDeflected(x, y)) {
+        boolean move = padLX != 0 || padLY != 0, scroll = Math.abs(padRY) > 0.3f;
+        if (!move && !scroll) {
             padPointerAt = 0;
             return;
         }
         float dt = padPointerAt == 0 ? 0f : Math.min(0.1f, (now - padPointerAt) / 1000f);
+        if (padPointerAt == 0 || !scroll) padScroll = padRY > 0 ? -1f : 1f;    // the first step at once
         padPointerAt = now;
-        float dx = padCurve(x) * 0.9f * h * dt, dy = padCurve(y) * 0.9f * h * dt;
-        if (mode == MODE_MENU) {
-            if (padCurX < 0) {
-                padCurX = w / 2f;
-                padCurY = h / 2f;
-            }
-            padCurX = Math.max(0, Math.min(w - 1, padCurX + dx));
-            padCurY = Math.max(0, Math.min(h - 1, padCurY + dy));
-            GameActivity.mouse(0, MotionEvent.ACTION_MOVE, padCurX, padCurY, false);
-        } else if (dx != 0 || dy != 0) {
-            GameActivity.mouse(0, MotionEvent.ACTION_MOVE, dx, dy, true);
+        if (move) {
+            float k = PadMap.curve(padLX, padLY) * PAD_POINTER * h * dt;
+            padPlace(padX + padLX * k, padY + padLY * k);
         }
+        if (scroll) {
+            padScroll -= padRY * (mode == MODE_HUD && hudMode == HUD_COMMANDER ? 3f : 12f) * dt;
+            int steps = (int) padScroll;
+            if (steps != 0) wheel(steps);
+            padScroll -= steps;
+        }
+    }
+
+    /** The pointer goes there, for the game and for drawPointer(). */
+    private void padPlace(float x, float y) {
+        padX = Math.max(0f, Math.min(w - 1f, x));
+        padY = Math.max(0f, Math.min(h - 1f, y));
+        placeHud(padX, padY);
+        invalidate();
+    }
+
+    /** What answers an open question, and the gamepad's one-time tips. */
+    private void padTips() {
+        if (!padInUse) return;
+        if (mode != MODE_MENU && bit(cw, 10) && !drawerOpen) {
+            String more = PadMap.name(settings.pad.find(kind() == 3, PadMap.Action.MORE, PadMap.Action.MORE_SCORE));
+            tipText = mode == MODE_HUD ? "D-pad up: yes, D-pad down: no" : more != null ? more + ": answer yes or no" : null;
+            tipUntil = now + 300;
+            return;
+        }
+        if (mode == MODE_HUD && bit(pw, 4)) {            // down, not dead: the game waits for either
+            tipText = "A: call a medic. X: spawn screen";
+            tipUntil = now + 300;
+            return;
+        }
+        if (!settings.hints || (tipText != null && now < tipUntil)) return;
+        if (mode == MODE_MENU) {
+            tip(TIP_PAD_MENU, "Left stick: pointer. A: click. B: back. Y: keyboard. Right stick: scroll");
+        } else if (mode == MODE_PLAY && sit == FOOT) {
+            int b = settings.pad.find(false, PadMap.Action.MORE_SCORE);
+            if (b >= 0) tip(TIP_PAD_MORE, PadMap.name(b) + ": every other action. Hold it for the scoreboard");
+        }
+    }
+
+    private void drawPointer(Canvas c) {
+        float s = 0.05f * h;
+        arrow.rewind();
+        arrow.moveTo(padX, padY);
+        arrow.lineTo(padX, padY + s);
+        arrow.lineTo(padX + 0.27f * s, padY + 0.76f * s);
+        arrow.lineTo(padX + 0.71f * s, padY + 0.71f * s);
+        arrow.close();
+        fill.setColor(Color.rgb(255, 230, 160));
+        c.drawPath(arrow, fill);
+        ring.setColor(Color.rgb(20, 20, 20));
+        c.drawPath(arrow, ring);
     }
 
     /** Altitude hold, with tilt mode: the left stick's up/down sets a climb rate (up to 8 m/s; centred =
@@ -3311,19 +3769,26 @@ public class FpsPad extends View {
             secondTickAt = 0;
             haptic();
         }
+        padStick();
         if (mode == MODE_PLAY) {
             aimReconcile();
             pedals(true);                                // before sticks(): heliCollective reads pedalClimb
             sticks();
+            if (drawerOpen && padInUse) padBrowse();
+            if (padMore >= 0 && now - padMoreAt >= PAD_HOLD_MS) {
+                int b = padMore;                         // held: the scoreboard until it is let go
+                padMore = -1;
+                padHold(b, TAB, 0);
+            }
         } else {
             padPointer();
         }
-        if (padLX != 0 || padLY != 0 || padWasd != 0) padLeftStick();
         pumpAll();
         boolean busy = tracks.size() > 0 || keysBusy() || hudBtn != 0 || roseWaitKey != 0 || keyboardAt != 0
                 || secondTickAt != 0 || aimWish != zoomed
                 || (sit == HELI && mode == MODE_PLAY && heliTilt())    // tilt mode levels with no finger down
-                || altHeld || padDeflected(padRX, padRY) || padDeflected(padLX, padLY);
+                || altHeld || padLooks() || padLX != 0 || padLY != 0 || padMore >= 0
+                || (drawerOpen && padInUse && padDown != 0);
         if (busy && !serviceQueued) {
             serviceQueued = true;
             postOnAnimation(serviceRun);
@@ -3350,7 +3815,7 @@ public class FpsPad extends View {
     }
 
     private void haptic() {
-        if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (settings.haptics && !padInUse) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     /** A smart action was confirmed (zoom reached, reload started, canopy open, seat changed, boarded). */
@@ -3361,7 +3826,7 @@ public class FpsPad extends View {
 
     /** Retries gave up. */
     private void buzz() {
-        if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        if (settings.haptics && !padInUse) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
     }
 
     // EDIT HUD: what LayoutEditor asks of the pad
@@ -3391,7 +3856,6 @@ public class FpsPad extends View {
         now = SystemClock.uptimeMillis();
         releaseAll(true);                                // every key up now; no finger, latch, lock or wish is left
         lastFirePress = 0;                               // no bolt-action re-zoom when the editor closes
-        padLX = padLY = padRX = padRY = padClimb = 0;
         tipText = null;
         int live = liveContextCode();
         try {
@@ -3541,7 +4005,8 @@ public class FpsPad extends View {
     // drawing
     private boolean animating;
 
-    private int alpha(int a) { return alphaAt(a, settings.opacity); }
+    /** The launcher's button visibility; what a gamepad needs to see is never fainter than normal. */
+    private int alpha(int a) { return alphaAt(a, padInUse ? Math.max(100, settings.opacity) : settings.opacity); }
 
     private static int alphaAt(int a, int opacity) { return Math.max(0, Math.min(255, a * opacity / 100)); }
 
@@ -3551,23 +4016,27 @@ public class FpsPad extends View {
             editor.draw(c);
             return;
         }
-        if (hidden()) return;
+        boolean touch = !hidden();                       // hidden, a gamepad still gets MORE, its pointer and tips
         long t = SystemClock.uptimeMillis();
         animating = false;
-        if (mode == MODE_PLAY) {
-            drawGhost(c, t);
-            drawSticks(c);
+        if (touch) {
+            if (mode == MODE_PLAY) {
+                drawGhost(c, t);
+                drawSticks(c);
+            }
+            for (Btn b : all) if (b.act != A_NONE && !b.off) drawButton(c, b, t);
         }
-        for (Btn b : all) if (b.act != A_NONE && !b.off) drawButton(c, b, t);
         if (mode == MODE_PLAY) {
             if (drawerOpen) {
                 drawDrawer(c);
-            } else {
+            } else if (touch) {
                 if (fanTrack != null) drawFan(c);
                 if (chipsTrack != null) drawChips(c);
             }
-            if (tipText != null && t < tipUntil) drawTip(c);
         }
+        if (tipText != null && t < tipUntil && (padInUse || (touch && mode == MODE_PLAY))) drawTip(c);
+        // the commander screen draws the game's own pointer
+        if (padInUse && mode != MODE_PLAY && !(mode == MODE_HUD && hudMode == HUD_COMMANDER)) drawPointer(c);
         if (animating) postInvalidateOnAnimation();
     }
 
@@ -3793,6 +4262,11 @@ public class FpsPad extends View {
                     lit = id == CL_SCORE && scoreLatched;
                 }
                 int k = dim ? 45 : 100;
+                if (padInUse && col == padCol && row == padRow) {        // where the gamepad is
+                    rect.set(x - hw * 1.08f, y - hh * 1.12f, x + hw * 1.08f, y + hh * 1.12f);
+                    fill.setColor(Color.argb(230, 200, 160, 64));
+                    c.drawRoundRect(rect, hh, hh, fill);
+                }
                 rect.set(x - hw, y - hh, x + hw, y + hh);
                 fill.setColor(lit ? Color.argb(alpha(150 * k / 100), 200, 160, 64) : Color.argb(alpha(90 * k / 100), 30, 30, 30));
                 c.drawRoundRect(rect, hh, hh, fill);

@@ -2,6 +2,7 @@ package io.github.sami16kazah.openbf2142;
 
 import android.content.Context;
 import android.content.Intent;
+import android.hardware.input.InputManager;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -28,6 +29,7 @@ public class GameActivity extends SDLActivity {
     private static native void nativePlayerStates(int[] out);
     private static native void nativeVisible(boolean visible);
     private static native boolean nativeTextInput();
+    private static native void nativePadStick(float forward, float right);
 
     private static GameActivity current;
     private FpsPad pad;
@@ -148,6 +150,8 @@ public class GameActivity extends SDLActivity {
         }
         pad = new FpsPad(this);
         mLayout.addView(pad, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        inputs = (InputManager) getSystemService(Context.INPUT_SERVICE);
+        if (inputs != null) inputs.registerInputDeviceListener(devices, ui);
         ui.post(poll);
     }
 
@@ -246,8 +250,7 @@ public class GameActivity extends SDLActivity {
         startGyro();
     }
 
-    // --- gyroscope aiming (TouchSettings.gyro): the phone's rotation rates, turned into the screen's axes, as
-    // look movement for the touch controls
+    // --- gyroscope aiming (TouchSettings.gyro): the phone's rotation rates, as look movement for the touch controls
     private android.hardware.SensorManager sensors;
     private long gyroAt;
     private final android.hardware.SensorEventListener gyroListener = new android.hardware.SensorEventListener() {
@@ -258,21 +261,7 @@ public class GameActivity extends SDLActivity {
             }
             float dt = Math.min((e.timestamp - gyroAt) * 1e-9f, 0.1f);
             gyroAt = e.timestamp;
-            // device axes (portrait: x right, y up, z out of the screen) to the screen's at its rotation
-            float x = e.values[0], y = e.values[1];
-            float sx, sy;
-            switch (getWindowManager().getDefaultDisplay().getRotation()) {
-                case android.view.Surface.ROTATION_90: sx = y; sy = -x; break;
-                case android.view.Surface.ROTATION_180: sx = -x; sy = -y; break;
-                case android.view.Surface.ROTATION_270: sx = -y; sy = x; break;
-                default: sx = x; sy = y; break;
-            }
-            // a little dead zone against the sensor's noise when the phone is held still
-            if (Math.abs(sx) < 0.015f) sx = 0;
-            if (Math.abs(sy) < 0.015f) sy = 0;
-            // turning the phone right (clockwise from above) turns the view right; tipping its top towards you
-            // looks up (mouse down is positive y)
-            if (pad != null && (sx != 0 || sy != 0)) pad.gyro(-sy * dt, -sx * dt);
+            if (pad != null) pad.gyroReading(getWindowManager().getDefaultDisplay().getRotation(), e.values[0], e.values[1], dt);
         }
         @Override public void onAccuracyChanged(android.hardware.Sensor s, int accuracy) {}
     };
@@ -326,9 +315,20 @@ public class GameActivity extends SDLActivity {
         }
     };
 
+    private InputManager inputs;
+    /** A gamepad that went away sends no "stick centred" or "button up". */
+    private final InputManager.InputDeviceListener devices = new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) {}
+        @Override public void onInputDeviceChanged(int id) {}
+        @Override public void onInputDeviceRemoved(int id) {
+            if (pad != null) pad.gamepadGone(id);
+        }
+    };
+
     @Override
     protected void onDestroy() {
         ui.removeCallbacks(poll);
+        if (inputs != null) inputs.unregisterInputDeviceListener(devices);
         if (lan != null && lan.isHeld()) lan.release();
         super.onDestroy();
     }
@@ -337,18 +337,20 @@ public class GameActivity extends SDLActivity {
      *  which turn them into the keys BF2142 binds; a keyboard goes to the game as it is. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (nativeReady && pad != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK
-                && pad.editorBackKey(event.getAction())) return true;
+        boolean back = event.getKeyCode() == KeyEvent.KEYCODE_BACK;
+        if (nativeReady && pad != null && back && pad.editorBackKey(event.getAction())) return true;
         if (nativeReady && pad != null && isGamepad(event.getDevice(), event.getSource())
-                && event.getKeyCode() != KeyEvent.KEYCODE_BACK) {
-            return pad.gamepadKey(event);
-        }
+                // a gamepad whose View button is Android's Back (it has no SELECT)
+                && (!back || event.getDevice() != null && !event.getDevice().hasKeys(KeyEvent.KEYCODE_BUTTON_SELECT)[0])
+                && pad.gamepadKey(event)) return true;
         if (nativeReady && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
             else if (event.getAction() == KeyEvent.ACTION_UP) onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
             return true;
         }
-        if (pad != null && event.getDevice() != null && !event.getDevice().isVirtual()) pad.peripheralUsed();
+        // a keyboard, not the phone's own keys (volume)
+        if (pad != null && event.getDevice() != null && !event.getDevice().isVirtual()
+                && event.getDevice().getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC) pad.peripheralUsed();
         return super.dispatchKeyEvent(event);
     }
 
@@ -373,8 +375,8 @@ public class GameActivity extends SDLActivity {
         };
     }
 
-    /** A gamepad's sticks and triggers go to the touch controls (the engine does not read them); a mouse's
-     *  moves go to the game. */
+    /** A gamepad's sticks and triggers go to the touch controls, which know the seat, the screen and MORE; the
+     *  engine's own controller bindings never see them. A mouse's moves go to the game. */
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
         if (nativeReady && pad != null && event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
@@ -404,6 +406,14 @@ public class GameActivity extends SDLActivity {
         return false;
     }
 
+    /** A gamepad's left stick for the game, -1..1: walking, driving and flying take it as an axis. */
+    static void padStick(float forward, float right) {
+        try {
+            nativePadStick(forward, right);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
     static void keyDown(int code) { onNativeKeyDown(code); }
     static void keyUp(int code) { onNativeKeyUp(code); }
     static void mouse(int button, int action, float x, float y, boolean relative) {
@@ -422,6 +432,7 @@ public class GameActivity extends SDLActivity {
         } catch (UnsatisfiedLinkError e) {
             return;
         }
+        pad.setTyping(typing);
         if (keyboardShown && textInputWas && !typing) {
             keyboardShown = false;
             sendCommand(COMMAND_TEXTEDIT_HIDE, null);

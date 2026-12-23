@@ -70,9 +70,10 @@ final class TouchLayout {
         if (kind == 4) return CANOPY;
         if (kind == 5) return LADDER;
         if (bit(pw, 8) || controlMap == 0) return PASSENGER;
-        if (controlMap == 2) return JET;
-        if (controlMap == 3) return HELI;
         boolean driver = bit(pw, 7);
+        // the engine names the vehicle's map whatever the seat: only the pilot flies it, the others aim a gun
+        if (controlMap == 2) return driver ? JET : GUNNER;
+        if (controlMap == 3) return driver ? HELI : GUNNER;
         if (controlMap == 4) return driver ? BOAT : GUNNER;
         int seatCount = (pw >>> 20) & 15, vtype = (cw >>> 16) & 15, cat = (pw >>> 24) & 7;
         // aircraft gunners use the land map; stationary TOW/AA/MG have a single seat
@@ -271,7 +272,7 @@ final class TouchLayout {
             {"brake", PLAY, "BRAKE: brake, then reverse (pedals)"},
             {"thrup", PLAY, "THR+ in jets \u00B7 UP in helicopters (pedals)"},
             {"thrdown", PLAY, "THR- in jets \u00B7 DOWN in helicopters (pedals)"},
-            {"boost", PLAY, "AB: afterburner (jet pedals)"},
+            {"boost", PLAY, "BOOST in cars and walkers \u00B7 AB: afterburner (jet pedals)"},
     };
     /** Resolving ignores hide=1 for these, and the editor refuses it: MORE holds EDIT HUD, KEYS the keyboard. */
     static final Set<String> UNHIDEABLE = set("more", "m.keys", "h.keys");
@@ -1200,6 +1201,7 @@ final class TouchLayout {
             case C_HELI: extra = 1 << 9 | 1 << 10 | 1 << 11 | 1 << 12; sit = HELI; break;
             default: extra = 1 << 9 | 1 << 10 | 1 << 11 | 1 << 12; sit = TANK; break;
         }
+        if (sit == TANK || sit == CAR || sit == BOAT) cw |= 1 << 22;    // BOOST shows, so it can be placed
         return new Sample(k, MODE_PLAY, sit, -1, v[2], base | 1 << 7 | extra, 1 | 1 << 1, sw, cw);
     }
 

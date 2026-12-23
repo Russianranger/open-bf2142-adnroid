@@ -210,6 +210,14 @@ JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_native
     env->SetIntArrayRegion(out, 0, n < 8 ? n : 8, values);
 }
 
+// A gamepad's left stick, -1..1 forward and right (FpsPad.java): the engine takes it beside W/A/S/D.
+void bf2142AndroidPadStick(float forward, float right);
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativePadStick(JNIEnv*, jclass, jfloat forward,
+    jfloat right)
+{
+    bf2142AndroidPadStick(forward, right);
+}
+
 } // extern "C"
 
 // SDL_main: the engine's main with the launcher's command line (SDLActivity.getArguments).

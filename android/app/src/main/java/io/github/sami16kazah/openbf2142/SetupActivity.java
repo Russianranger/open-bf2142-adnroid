@@ -309,13 +309,6 @@ public class SetupActivity extends Activity {
                 + "addresses).");
         choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used; a touch shows them)",
                 new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
-        TextView padHelp = new TextView(this);
-        padHelp.setTextColor(Color.LTGRAY);
-        padHelp.setText("Gamepad: left stick move (click: sprint), right stick look or aim, RT fire, LT aim, A jump, "
-                + "B crouch, X reload, Y enter/exit, LB radio (hold, aim, RT to send), RB next weapon, right stick "
-                + "click camera, d-pad prone / pick up kit / squad orders / map, Start menu, Select score. A mouse and "
-                + "a keyboard work as on a PC.");
-        root.addView(padHelp);
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
         slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
         choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
@@ -367,6 +360,43 @@ public class SetupActivity extends Activity {
         });
         root.addView(resetLayout);
 
+        heading(root, "Controller");
+        note(root, "Left stick: move, steer, climb (a part push is slower). Right stick: look, aim, fly. In menus and on "
+                + "the spawn screen the left stick moves a pointer: A clicks, B goes back, X is Enter, Y opens the "
+                + "keyboard (a right click on the spawn and commander screens) and the right stick scrolls. MORE: the "
+                + "d-pad or the left stick picks, A chooses: seats, weapon slots, chat, yes and no, the commander "
+                + "screen. A mouse and a keyboard work as on a PC.");
+        final TextView padHelp = new TextView(this);
+        padHelp.setTextColor(Color.LTGRAY);
+        padHelp.setText(touch.pad.describe());
+        root.addView(padHelp);
+        final Runnable padChanged = () -> {
+            padHelp.setText(touch.pad.describe());
+            touch.save(this);                            // a changed button is kept without pressing Play
+        };
+        Button padFoot = new Button(this);
+        padFoot.setText("Change the buttons on foot");
+        padFoot.setOnClickListener(v -> padButtons(touch.pad, false, padChanged));
+        root.addView(padFoot);
+        Button padVehicle = new Button(this);
+        padVehicle.setText("Change the buttons in vehicles");
+        padVehicle.setOnClickListener(v -> padButtons(touch.pad, true, padChanged));
+        root.addView(padVehicle);
+        Button padReset = new Button(this);
+        padReset.setText("Reset the controller's buttons");
+        padReset.setOnClickListener(v -> {
+            touch.pad.reset();
+            padChanged.run();
+            Toast.makeText(this, "The controller's buttons are back to the defaults.", Toast.LENGTH_LONG).show();
+        });
+        root.addView(padReset);
+        slider(root, "Right stick look speed on foot (%; turrets and aircraft use the stick speeds above)", 25, 300,
+                touch.padLook, v -> touch.padLook = v);
+        slider(root, "Stick dead zone (%; raise it if you move or turn without touching the sticks)", 5, 40,
+                touch.padDead, v -> touch.padDead = v);
+        final CheckBox padAimHold = check(root, "Aim only while the aim button is held (off: a press zooms in, the next one out)", touch.padAimHold);
+        final CheckBox padInvertY = check(root, "Right stick: push up to look down (aircraft follow the flight stick setting above)", touch.padInvertY);
+
         heading(root, "Multiplayer");
         note(root, "LAN games: Multiplayer in the game's menu; phones and PCs on the same Wi-Fi find each other (UDP "
                 + "query port 29900). Players need the same game files and app version.");
@@ -405,6 +435,8 @@ public class SetupActivity extends Activity {
             touch.haptics = haptics.isChecked();
             touch.invertFlight = invertFlight.isChecked();
             touch.heliTilt = heliTilt.isChecked();
+            touch.padAimHold = padAimHold.isChecked();
+            touch.padInvertY = padInvertY.isChecked();
             touch.save(this);
             settings.allUnlocks = unlocks.isChecked();
             String typed = nameField.getText().toString().trim();
@@ -463,6 +495,33 @@ public class SetupActivity extends Activity {
         });
         root.addView(again);
         show(root);
+    }
+
+    /** The controller's buttons and what they do; a tap on one asks what it should do instead. */
+    private void padButtons(PadMap map, boolean inVehicle, Runnable changed) {
+        String[] rows = new String[PadMap.BUTTONS];
+        for (int b = 0; b < rows.length; b++) rows[b] = PadMap.name(b) + ": " + map.action(b, inVehicle).label;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(inVehicle ? "Buttons in vehicles" : "Buttons on foot")
+                .setItems(rows, (d, b) -> padAction(map, inVehicle, b, changed))
+                .setNegativeButton("Done", null)
+                .show();
+    }
+
+    private void padAction(PadMap map, boolean inVehicle, int button, Runnable changed) {
+        final List<PadMap.Action> actions = PadMap.choices(inVehicle);
+        String[] rows = new String[actions.size()];
+        for (int i = 0; i < rows.length; i++) rows[i] = actions.get(i).label;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(PadMap.name(button) + (inVehicle ? " in vehicles" : " on foot"))
+                .setSingleChoiceItems(rows, actions.indexOf(map.action(button, inVehicle)), (d, i) -> {
+                    map.set(button, inVehicle, actions.get(i));
+                    changed.run();
+                    d.dismiss();
+                    padButtons(map, inVehicle, changed);
+                })
+                .setNegativeButton("Cancel", (d, which) -> padButtons(map, inVehicle, changed))
+                .show();
     }
 
     // ---- the runtime the game needs besides the game data --------------------------------------------
