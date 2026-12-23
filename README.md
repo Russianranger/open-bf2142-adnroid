@@ -367,7 +367,7 @@ GitHub builds it (`.github/workflows/apk.yml`): on every pull request and push t
 
    Keep it private, and keep a copy: Android installs an update only over an app signed with the same key.
 
-Then, for each release: **Actions > APK > Run workflow**, type the version (`1.0`), Run. About half an hour later the
+Then, for each release: **Actions > APK > Run workflow**, type the version (`1.0`), Run. About ten minutes later the
 APK is under Releases, with its checksum and the licences of the parts it carries. Pushing a tag `v1.0` does the same.
 
 ## What is left to be fully ported
