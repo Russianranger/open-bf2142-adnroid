@@ -1,0 +1,188 @@
+# Builds the Android APK, and publishes it when asked to.
+#   A pull request or a push to main: tests the controls, builds the APK and keeps it with the run (Artifacts).
+#   Actions > APK > Run workflow with a version (1.0), or pushing a tag v1.0: also publishes it under Releases.
+# The secret SIGNING_KEY (a keystore as base64 text, alias androiddebugkey, passwords "android") signs every build
+# with the same key: Android installs an update only over an app signed with the same one. Without it a build gets a
+# throw-away key, and nothing is published.
+name: APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', '.github/ISSUE_TEMPLATE/**']
+  pull_request:
+    paths-ignore: ['**.md', '.github/ISSUE_TEMPLATE/**']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, for example 1.0 (empty: only build)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# a newer push replaces a build that still runs; a version being published is never cancelled
+concurrency:
+  group: apk-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+
+jobs:
+  controls:
+    name: Test the controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/test_controls.sh
+
+  build:
+    name: Build the APK
+    needs: controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TYPED: ${{ inputs.version }}
+        run: |
+          version="$TYPED"
+          [ "$GITHUB_REF_TYPE" = tag ] && version="$GITHUB_REF_NAME"
+          version="${version#v}"
+          if [ -n "$version" ]; then
+            if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::\"$version\" is not a version like 1.0 or 1.1-beta"
+              exit 1
+            fi
+            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "::error::Version $version is published already: choose the next one"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          store=out/android/dotandroid/debug.keystore
+          mkdir -p "$(dirname "$store")"
+          if [ -n "$SIGNING_KEY" ]; then
+            if ! printf '%s' "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d > "$store" 2> /dev/null \
+                || ! "$JAVA_HOME/bin/keytool" -list -keystore "$store" -storepass android -alias androiddebugkey > /dev/null; then
+              echo "::error::The secret SIGNING_KEY is not the whole text of the key file: copy all of it again"
+              exit 1
+            fi
+          elif [ -n "$VERSION" ]; then
+            echo "::error::Publishing needs the secret SIGNING_KEY (Settings > Secrets and variables > Actions), or later versions would not install over this one"
+            exit 1
+          else
+            echo "::notice::No SIGNING_KEY secret: this APK has a throw-away key. To install a build signed with another one over it, the app has to be removed first, with its game files"
+          fi
+
+      - name: Make room for the Android build image
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Patch the engine
+        run: tools/apply_patches.sh
+
+      - name: Third-party parts
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            out/android/host
+            out/android/prefix
+            out/android/python
+            out/android/src
+          key: android-parts-${{ hashFiles('tools/fetch_deps.sh', 'tools/build_android_deps.sh', 'tools/android/Containerfile') }}
+
+      - name: Build
+        env:
+          CONTAINER_ENGINE: docker
+          VERSION: ${{ steps.version.outputs.version }}
+        run: tools/build_apk.sh
+
+      - name: What came out
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir release
+          cp out/android/OpenBF2142.apk "release/OpenBF2142${VERSION:+-$VERSION}.apk"
+          cp out/android/licenses.txt release/
+          (cd release && sha256sum -- *.apk > SHA256SUMS.txt)
+          {
+            echo "### OpenBF2142${VERSION:+ $VERSION}"
+            echo
+            echo "\`$(cat release/SHA256SUMS.txt)\`, $(du -h out/android/OpenBF2142.apk | cut -f1)"
+            echo
+            echo "Memory page sizes the libraries load with (0x4000: 4 KB and 16 KB phones):"
+            sed 's/^/- /' out/android/page-sizes.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenBF2142-apk
+          path: release/
+          if-no-files-found: error
+
+      - name: Keep the symbols (for [crash] lines in a phone's log)
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols
+          path: out/android/symbols/
+          retention-days: ${{ steps.version.outputs.version && 90 || 14 }}
+
+      - name: Keep the build's logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: |
+            out/android/*.log
+            out/android/build/*.log
+          if-no-files-found: ignore
+
+  release:
+    name: Publish it
+    needs: build
+    if: needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenBF2142-apk
+          path: release
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          Battlefield 2142 for Android phones: 64-bit (arm64), Android 9 or newer, with Vulkan.
+
+          1. On the phone, download **OpenBF2142-$VERSION.apk** below and open it. Allow installing from the browser if Android asks.
+          2. The game is not included. Copy your own Battlefield 2142 (the installer with the 1.50 and 1.51 updates, or an installed 1.51 game) to the phone, and choose its folder at the first start.
+
+          An update installs over the version you have and keeps the game files and settings.
+
+          How to install, the controls and what is still missing: [README](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/README.md). The parts made by others and their licences: licenses.txt.
+          EOF
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "OpenBF2142 $VERSION" --notes-file notes.md release/*
