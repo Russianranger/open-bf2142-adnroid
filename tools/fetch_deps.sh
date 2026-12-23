@@ -19,6 +19,9 @@ fetch SPIRV-Cross-vulkan-sdk-1.4.335.0.tar.gz \
 fetch unshield-6f14d7a.tar.gz https://github.com/twogood/unshield/archive/6f14d7a.tar.gz \
     e6a648670ed6be7e421abc9aa00f0c9736e5112175d45a01924d58ea84c2da08
 if [ "${1:-}" = android ]; then
+    # voice codec: the engine's CMake clones it from gitlab.xiph.org; Xiph's own GitHub mirror has the same tag
+    fetch speex-1.2.1.tar.gz https://github.com/xiph/speex/archive/refs/tags/Speex-1.2.1.tar.gz \
+        beaf2642e81a822eaade4d9ebf92e1678f301abfc74a29159c4e721ee70fdce0
     # shader compiler for the build host (the Android build embeds SPIR-V like the PC build)
     fetch glslang-16.2.0.tar.gz https://github.com/KhronosGroup/glslang/archive/refs/tags/16.2.0.tar.gz \
         01985335785c97906a91afe3cb5ee015997696181ec6c125bab5555602ba08e2
