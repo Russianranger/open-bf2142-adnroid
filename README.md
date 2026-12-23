@@ -48,9 +48,11 @@ installer with the 1.50 update and the 1.51 patch, or an installed 1.51 game.
 | Singleplayer 32 / 64, "16-player bot area" mode | ✅ | ✅ 30–50 fps with 20 bots (Low) |
 | Singleplayer 32 / 64, "real 32/64 map" mode | ✅ | ✅ Suez Canal 64 with 20 bots, about 30 fps (Low), before the frame-time work below |
 | Sound (OpenAL Soft), Python game modes | ✅ | ✅ |
-| Touch controls, menus, comm roses | — | 🔧 being tuned from phone reports |
-| Co-op, Titan mode | ✅ (rewrite) | ❔ not tried on the phone |
-| LAN | ✅ host and join over the network | ✅ the PC joined a game the phone created; phone joining the PC: being tested |
+| Touch controls, menus, comm roses | — | 🔧 being tuned from phone reports (spawn screen, scoreboard, chat and flight fixed) |
+| Gunships and transports (helicopter flight) | ✅ | 🔧 tilt flight no longer dives, climbs and descends; feel still being tuned |
+| Co-op | ✅ LAN co-op with three players and bots | ✅ the phone joined a PC's co-op game |
+| Titan mode | ✅ (rewrite) | ✅ the phone hosted a Titan game the PC joined; started with bots |
+| LAN | ✅ host and join over the network | ✅ both ways: the PC joined the phone's game, the phone joined the PC's |
 | Online (NovGames) | ✅ server list and account service answer | ❔ login with an account not tried |
 | Intro and loading movies (Bink) | ✅ with FFmpeg | ❌ off on Android |
 | Voice chat | ✅ (rewrite, loopback) | ❌ not wired up on Android |
@@ -128,8 +130,18 @@ On a PC you can make the same game folder:
 - **In vehicles:** ENTER appears near a vehicle with a free seat, and EXIT appears while seated. The layout
   changes for driver, gunner and pilot:
   - tank and walker turrets have their own stick;
-  - aircraft get a flight stick, and pedals if you choose them;
-  - tilt steering and altitude hold use the vehicle's pitch, roll and height.
+  - aircraft get a flight stick, and pedals if you choose them. In tilt steering (the default) the flight stick
+    sets a lean and the controls hold it; the left stick or the UP / DOWN pedals work the collective (W / S):
+    up climbs, down sinks, a part push climbs or sinks gently. BF2142's rotors react slowly, so give it a
+    moment.
+- **Spawn screen:** after a death it opens as a screen you tap: tap a spawn point (a tap near one picks the
+  nearest) and DONE. In a game you joined, a spawn point is already chosen, so DONE alone spawns you. When the
+  screen is closed, SPAWN (Enter) opens it again.
+- **Scoreboard:** SCORE (in MORE) keeps it open; swipe up or down to scroll through the players, tap to close it.
+- **Chat:** ALL, TEAM or SQUAD (in MORE) opens the chat line and the Android keyboard; Enter sends, and the
+  keyboard closes with the line.
+- **Gyroscope aiming** (launcher option): turn and tilt the phone to aim, on foot and in turrets, always or
+  only while zoomed.
 - **Everywhere:**
   - MORE holds every other key: map, scoreboard, commander, squad screen, F-keys;
   - EDIT HUD moves and resizes every control;
@@ -294,8 +306,9 @@ and drawing path.
 
 ## What is left to be fully ported
 
-The game is playable on the phone: menus, singleplayer at every size with bots, vehicles and sound. Before it
-can be called fully ported, these are still open, most important first.
+The game is playable on the phone: menus, singleplayer and co-op at every size with bots, Titan mode, vehicles
+and aircraft, sound, and LAN games with PCs and other phones. Before it can be called fully ported, these are
+still open, most important first.
 
 ### Port (this repository)
 
@@ -304,7 +317,8 @@ can be called fully ported, these are still open, most important first.
    - A full solution needs new navigation meshes for the whole map, generated from the levels' collision meshes
      (for example with Recast), plus strategic areas for every control point.
    - Until then the launcher offers the two modes above.
-   - Where few points connect (Verdun 64), many bots wait for a free spawn point.
+   - Where few points connect, many bots wait for a free spawn point: with 255 bots on Suez Canal 64, 25-28
+     play at once on the real layout, against 224-255 on the 16-player bot area.
 2. **More phones.** Only the Galaxy A25 (Exynos 1280, Mali-G68) has been tested. Adreno (Snapdragon),
    PowerVR, Xclipse and other Mali drivers each have their own Vulkan quirks, and the logs from those phones are
    what will show them (the log names the SoC, GPU, driver and Vulkan version; see the issue form).
@@ -314,6 +328,8 @@ can be called fully ported, these are still open, most important first.
    - Phones without a Vulkan driver cannot run it. SDL's GPU API has no OpenGL ES backend; the launcher warns
      when Android reports no Vulkan.
 3. **Touch-control tuning from real play.**
+   - Flying the gunships and transports: the collective's feel with BF2142's slow rotors, and a hover that drifts
+     up a little with the stick centred.
    - Steering tanks and walkers, and the turret stick speed.
    - The comm roses (SPOT / ORDERS) on the phone.
    - Titan-specific controls: the Titan's guns, drop pods, the commander's screen.
@@ -341,8 +357,9 @@ can be called fully ported, these are still open, most important first.
    - logging in, joining a server, ranked stats and online unlocks, with a real account;
    - hosting an internet server from a phone.
 
-   LAN between phones and PCs also has not been tried yet.
-8. **Co-op and Titan mode on the phone.** Both run in the rewrite on the PC but have not been played on the A25.
+   LAN works between phones and PCs both ways.
+8. **Longer play tests on the phone.** Co-op (over LAN) and Titan mode work on the A25, but only short sessions
+   have been played: whole rounds, round changes and map rotation are still to try.
 9. **Rewrite updates.** The submodule is pinned to the rewrite's `main` (67cfab7). Its `pr4-review-fixes` branch
    has hundreds of newer commits that have not been taken in; the patch will need rebasing when they are.
 10. **Releases.** There is no prebuilt APK yet; build it from source. The APK carries no game data, so it could
