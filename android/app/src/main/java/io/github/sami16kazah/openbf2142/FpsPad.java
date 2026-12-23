@@ -4262,16 +4262,17 @@ public class FpsPad extends View {
                     lit = id == CL_SCORE && scoreLatched;
                 }
                 int k = dim ? 45 : 100;
-                if (padInUse && col == padCol && row == padRow) {        // where the gamepad is
-                    rect.set(x - hw * 1.08f, y - hh * 1.12f, x + hw * 1.08f, y + hh * 1.12f);
-                    fill.setColor(Color.argb(230, 200, 160, 64));
-                    c.drawRoundRect(rect, hh, hh, fill);
-                }
                 rect.set(x - hw, y - hh, x + hw, y + hh);
                 fill.setColor(lit ? Color.argb(alpha(150 * k / 100), 200, 160, 64) : Color.argb(alpha(90 * k / 100), 30, 30, 30));
                 c.drawRoundRect(rect, hh, hh, fill);
                 ring.setColor(Color.argb(alpha(150 * k / 100), 200, 160, 64));
                 c.drawRoundRect(rect, hh, hh, ring);
+                if (padInUse && col == padCol && row == padRow) {        // where the gamepad is: a bright double ring
+                    ring.setColor(Color.rgb(255, 250, 225));
+                    c.drawRoundRect(rect, hh, hh, ring);
+                    rect.set(x - hw * 1.1f, y - hh * 1.14f, x + hw * 1.1f, y + hh * 1.14f);
+                    c.drawRoundRect(rect, hh * 1.14f, hh * 1.14f, ring);
+                }
                 if (caption == null) {
                     drawSmall(c, label, x, y, hw * 1.7f, 230 * k / 100);
                 } else {
