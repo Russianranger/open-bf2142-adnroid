@@ -31,7 +31,9 @@ import java.util.zip.ZipInputStream;
  * that: the game (mod), bots, unlocks, graphics, touch controls and online settings, and Play.
  */
 public class SetupActivity extends Activity {
-    private static final int PICK_FOLDER = 1;
+    private static final int PICK_FOLDER = 1, PICK_MOD = 2;
+    /** From the game when its menu switched mods: start it again at once. */
+    static final String EXTRA_PLAY = "play";
     private static final int ACCENT = Color.rgb(63, 167, 200);
     private static final int BACKGROUND = Color.rgb(16, 22, 26);
     private TextView status;
@@ -73,6 +75,21 @@ public class SetupActivity extends Activity {
         game = gameDir(this);
         if (hasGame(game)) launcher();
         else importScreen();
+        playIfAsked(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        playIfAsked(intent);
+    }
+
+    /** The game's process ends right after asking; the new one starts once it is gone. */
+    private void playIfAsked(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_PLAY, false) || !hasGame(game)) return;
+        intent.removeExtra(EXTRA_PLAY);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                () -> startActivity(new Intent(this, GameActivity.class)), 1500);
     }
 
     // ---- first start: the import ------------------------------------------------------------------
@@ -100,11 +117,49 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PICK_MOD && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri modTree = data.getData();
+            Toast.makeText(this, "Copying the mod...", Toast.LENGTH_LONG).show();
+            new Thread(() -> importMod(modTree)).start();
+            return;
+        }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri tree = data.getData();
         pick.setEnabled(false);
         status.setText("Looking at the folder...");
         new Thread(() -> runImport(tree)).start();
+    }
+
+    /** A mod folder (the one with Mod.desc, or a folder holding it) copied into game/mods; then the launcher
+     *  lists it under "Game or mod". */
+    private void importMod(Uri tree) {
+        String message;
+        try {
+            GameImport imp = new GameImport(this, tree);
+            String[] mod = imp.findMod(imp.root(), imp.rootName(), 0);
+            if (mod == null) {
+                message = "No Mod.desc in that folder or the two below it: pick the mod's own folder.";
+            } else {
+                String name = mod[1].replaceAll("[^A-Za-z0-9_.-]", "_");
+                if (name.equalsIgnoreCase("bf2142")) {
+                    message = "That is the base game's folder (bf2142), not a mod.";
+                } else {
+                    File dest = new File(new File(game, "mods"), name);
+                    imp.fromMod(mod[0], dest, new GameImport.Listener() {
+                        @Override public void onLine(String line) {}
+                        @Override public void onProgress(String part, int done, int total, String file) {}
+                    });
+                    message = "Mod added: " + name + ". Choose it under \"Game or mod\".";
+                }
+            }
+        } catch (Exception e) {
+            message = "The mod could not be copied: " + e;
+        }
+        final String shown = message;
+        runOnUiThread(() -> {
+            Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
+            launcher();
+        });
     }
 
     private void runImport(Uri tree) {
@@ -211,14 +266,20 @@ public class SetupActivity extends Activity {
         }
         final int[] modPick = {currentIndex};
         if (mods.length > 1) choice(root, "Game or mod", names, currentIndex, v -> modPick[0] = v);
-        else note(root, "Battlefield 2142 (add mods by copying them into " + new File(game, "mods") + ")");
+        else note(root, "Battlefield 2142 (no mods yet)");
+        Button addMod = new Button(this);
+        addMod.setText("Add a mod (choose its folder, the one with Mod.desc)");
+        addMod.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_MOD));
+        root.addView(addMod);
+        note(root, "Mods can also be copied over USB into " + new File(game, "mods") + ". A mod made for 1.51 that "
+                + "comes as a Windows installer has to be installed on a PC first, then its folder copied.");
 
         heading(root, "Bots");
         note(root, "Bots fight in Singleplayer and in Multiplayer > Create Game with game mode Co-op, at 16, 32 and 64 "
                 + "players; the number below is used for every such game. The retail maps with bot navigation are "
                 + "Cerbere Landing, Fall of Berlin, Suez Canal, Verdun and Belgrade, and DICE's bot navigation covers "
                 + "only their 16-player area. Many bots slow the phone down.");
-        slider(root, "Number of bots", 0, 63, settings.bots, v -> settings.bots = v);
+        slider(root, "Number of bots (up to 255; a phone keeps up with about 20-40)", 0, 255, settings.bots, v -> settings.bots = v);
         slider(root, "Bot skill (%)", 0, 100, settings.botSkill, v -> settings.botSkill = v);
         choice(root, "Maps at 32 and 64 players", new String[] {
                 "Real 32/64 map (bots only at the middle control points, few of them)",
@@ -282,6 +343,17 @@ public class SetupActivity extends Activity {
         final CheckBox pedalHeli = check(root, "Pedals in gunships and transports: hold UP or DOWN to climb or descend; "
                 + "the stick only turns", (touch.pedals & 4) != 0);
         final CheckBox leftFire = check(root, "Left FIRE in seats that cannot move (gunners, passengers)", touch.leftFire);
+        boolean hasGyro = ((android.hardware.SensorManager) getSystemService(SENSOR_SERVICE))
+                .getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null;
+        if (hasGyro) {
+            choice(root, "Gyroscope aiming (turn and tilt the phone to aim; on foot and in turrets)",
+                    new String[] {"Off", "Always", "Only while zoomed (AIM)"}, touch.gyro, v -> touch.gyro = v);
+            slider(root, "Gyroscope speed (%; 100 turns the view as far as the phone)", 25, 300, touch.gyroSpeed,
+                    v -> touch.gyroSpeed = v);
+        } else {
+            note(root, "Gyroscope aiming: this phone has no gyroscope.");
+        }
+        final CheckBox gyroInvert = check(root, "Invert gyroscope up and down", touch.gyroInvertY);
         final CheckBox hints = check(root, "Control hints (stick legends, one-time tips)", touch.hints);
         final CheckBox invertFlight = check(root, "Flight stick: push up for nose up (off: push up for nose down)", touch.invertFlight);
         final CheckBox haptics = check(root, "Vibrate on button press", touch.haptics);
@@ -328,6 +400,7 @@ public class SetupActivity extends Activity {
             touch.forwardLock = forwardLock.isChecked();
             touch.pedals = (pedalLand.isChecked() ? 1 : 0) | (pedalJet.isChecked() ? 2 : 0) | (pedalHeli.isChecked() ? 4 : 0);
             touch.leftFire = leftFire.isChecked();
+            touch.gyroInvertY = gyroInvert.isChecked();
             touch.hints = hints.isChecked();
             touch.haptics = haptics.isChecked();
             touch.invertFlight = invertFlight.isChecked();

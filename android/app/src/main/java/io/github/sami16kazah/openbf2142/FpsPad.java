@@ -107,6 +107,10 @@ public class FpsPad extends View {
      *  rate, TICK_LAND per frame, gave 150-300 degrees a second here: the turret swung at full speed from a
      *  slight push.) */
     private static final float AIM_RATE_LAND = 600f;
+    /** BF2142's aircraft (gunships and transports, all flown on the helicopter map): a full roll or pitch input is
+     *  5 degrees of look in a 30 Hz tick (GameWorld::driverInput), at 0.15 degrees a count, summed over the frames
+     *  of the tick: 1000 counts a second whatever the frame rate. BF2's per-frame 11.1 counts gave a third. */
+    private static final float FLIGHT_RATE = 1000f;
 
     private static final float[] PETAL_X = {0, 0.164f, 0.228f, 0.292f, 0.164f, 0.228f, 0.292f, 0.356f, 0.356f};
     private static final float[] PETAL_Y = {0, 0.354f, 0.354f, 0.354f, 0.506f, 0.506f, 0.506f, 0.354f, 0.506f};
@@ -2810,6 +2814,22 @@ public class FpsPad extends View {
         }
     }
 
+    /** Mouse counts a radian: the engine turns the view 0.15 degrees a count (Viewer.cpp), so 382 counts turn
+     *  it one radian, as far as the phone turned. */
+    private static final float GYRO_COUNTS_PER_RADIAN = 382f;
+
+    /** Gyroscope aiming (GameActivity's sensor, in radians the phone turned since the last reading, about the
+     *  screen's up axis and its left-right axis): on foot, on ladders and in turrets, as the launcher set it;
+     *  never in menus, on HUD screens, in a comm rose, while the drawer is open, or where the mouse steers (cars,
+     *  boats, aircraft). */
+    void gyro(float yaw, float pitch) {
+        if (settings.gyro == TouchSettings.GYRO_OFF || !inGame || mode != MODE_PLAY || drawerOpen || isRose(hudMode)) return;
+        if (sit != FOOT && sit != LADDER && sit != CANOPY && sit != GUNNER && sit != PASSENGER && sit != TANK) return;
+        if (settings.gyro == TouchSettings.GYRO_ZOOMED && !zoomed) return;
+        float k = GYRO_COUNTS_PER_RADIAN * settings.gyroSpeed / 100f * (zoomed ? settings.zoomLook / 100f : 1f);
+        look(yaw * k, pitch * k * (settings.gyroInvertY ? -1f : 1f));
+    }
+
     private static void look(float dx, float dy) {
         if (dx != 0 || dy != 0) GameActivity.mouse(0, MotionEvent.ACTION_MOVE, dx, dy, true);
     }
@@ -2850,8 +2870,7 @@ public class FpsPad extends View {
         for (int i = 0; i < tracks.size() && !roseOverlay; i++) {
             Track t = tracks.valueAt(i);
             if (t.drag == D_AIM || t.drag == D_CAM) {
-                float perTick = t.drag == D_AIM ? TICK_LAND : sit == HELI ? TICK_HELI : TICK_JET;
-                float rate = (t.drag == D_AIM ? AIM_RATE_LAND : perTick * fps) * settings.turret / 100f;  // counts/s at full
+                float rate = (t.drag == D_AIM ? AIM_RATE_LAND : FLIGHT_RATE) * settings.turret / 100f;  // counts/s at full
                 float dx = t.x - t.ax, dy = t.y - t.ay;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 float u = Math.max(0f, Math.min(1f, (d - AIM_DEAD * h) / (AIM_SPAN * h)));
@@ -2861,7 +2880,7 @@ public class FpsPad extends View {
                     vy += dy * f * settings.turretVertical / 100f;
                 }
             } else if (t.drag == D_FLIGHT && !cam && !tilt) {              // free look holds the stick
-                float rate = (sit == HELI ? TICK_HELI : TICK_JET) * fps * settings.flight / 100f;
+                float rate = FLIGHT_RATE * settings.flight / 100f;
                 float r = FLIGHT_R * h;
                 float nx = (t.x - t.ax) / r, ny = (t.y - t.ay) / r;
                 float len = (float) Math.sqrt(nx * nx + ny * ny);
@@ -2941,7 +2960,7 @@ public class FpsPad extends View {
                     attPitch, attRoll, wantP, wantR, attPitchRate, attRollRate, uP, uR, vSpeed, heliClimbWant,
                     t != null ? "held" : "free"));
         }
-        float rate = TICK_HELI * fps;                                     // counts per second = input 1.0
+        float rate = FLIGHT_RATE;                                         // counts per second = input 1.0
         // mouse right rolls right; mouse down lowers a helicopter's nose (tiltSignP)
         return new float[] {tiltSignR * uR * rate, tiltSignP * uP * rate};
     }
@@ -2991,11 +3010,11 @@ public class FpsPad extends View {
                 yScale = settings.turretVertical / 100f;
                 break;
             case JET:
-                rate = TICK_JET * fps * settings.flight / 100f;
+                rate = FLIGHT_RATE * settings.flight / 100f;
                 yScale = settings.invertFlight ? -1f : 1f;
                 break;
             case HELI:
-                rate = TICK_HELI * fps * settings.flight / 100f;
+                rate = FLIGHT_RATE * settings.flight / 100f;
                 yScale = settings.invertFlight ? 1f : -1f;              // pushed up = nose down
                 break;
             default:

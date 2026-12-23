@@ -50,7 +50,7 @@ installer with the 1.50 update and the 1.51 patch, or an installed 1.51 game.
 | Sound (OpenAL Soft), Python game modes | ✅ | ✅ |
 | Touch controls, menus, comm roses | — | 🔧 being tuned from phone reports |
 | Co-op, Titan mode | ✅ (rewrite) | ❔ not tried on the phone |
-| LAN | ✅ (rewrite) | ❔ not tried on the phone |
+| LAN | ✅ host and join over the network | ✅ the PC joined a game the phone created; phone joining the PC: being tested |
 | Online (NovGames) | ✅ server list and account service answer | ❔ login with an account not tried |
 | Intro and loading movies (Bink) | ✅ with FFmpeg | ❌ off on Android |
 | Voice chat | ✅ (rewrite, loopback) | ❌ not wired up on Android |
@@ -74,7 +74,10 @@ The reasons behind each change and the findings along the way are in [docs/port.
   - player name.
 - **No account needed offline.** The game signs in at once as a local account and opens on the main menu, like
   BF2's local profiles.
-- **Bots on 16, 32 and 64-player maps** in singleplayer and co-op, with the launcher's number of bots (up to 63).
+- **Bots on 16, 32 and 64-player maps** in singleplayer and co-op, with the launcher's number of bots (up to 255).
+- **Mods:** "Add a mod" in the launcher, or a copy over USB into the game's `mods` folder. Switching mods in the
+  game's own menu works too (the game restarts with the mod).
+- **Gyroscope aiming** on foot and in turrets: always, or only while zoomed.
 - **Touch controls** from the BF2 port, with layouts that follow what you are doing (on foot, driver,
   gunner, pilot, menus, comm roses), plus gamepad, mouse and keyboard support.
 - **Phone-friendly rendering:**
@@ -107,10 +110,10 @@ On a PC you can make the same game folder:
 
 | Section | Options |
 | --- | --- |
-| Game | the game or mod: every folder in the game's `mods` that has a `mod.desc` |
-| Bots | number of bots (0–63), bot skill; how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
+| Game | the game or mod: every folder in the game's `mods` that has a `mod.desc`; "Add a mod" copies a mod's folder in |
+| Bots | number of bots (0–255, BF2142's own limit; a phone keeps up with about 20–40), bot skill (75 % by default); how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
 | Graphics | Very low / Low / Medium / High: texture size, the game's quality presets, view distance, bloom, drawing resolution (Very low: an eighth of the texture memory, the game's lowest settings, 40 % resolution, for older phones). Also the drawing resolution on its own (0 = the preset's), and a frame rate limit: 30, 45, 60 (default) or off |
-| Touch controls | shown / auto / hidden; look and zoomed-look speed; turret and flight stick speeds; pedals for land vehicles, jets and gunships; tilt steering and lean; AIM mode; weapon tap; EXIT hold; shortest key press; button size and visibility; a left FIRE button in gunner and passenger seats; reset EDIT HUD |
+| Touch controls | shown / auto / hidden; look and zoomed-look speed; gyroscope aiming (off / always / only while zoomed) with its speed and up-down inversion; turret and flight stick speeds; pedals for land vehicles, jets and gunships; tilt steering and lean; AIM mode; weapon tap; EXIT hold; shortest key press; button size and visibility; a left FIRE button in gunner and passenger seats; reset EDIT HUD |
 | Multiplayer | online play: Off (offline and LAN), NovGames, or OpenSpy; the local player name |
 | Play | starts the game |
 
@@ -174,8 +177,11 @@ serving the same). Three things differ from OpenSpy and needed engine changes:
 To get an account, use CREATE NEW ACCOUNT on the game's login page (or NovGames' website), then log in with it.
 **Use a password you use nowhere else:** these services store it as they get it.
 
-LAN works without any of this: choose Multiplayer in the game's menu. Phones and PCs on the same Wi-Fi find each
-other (UDP 29900).
+LAN works without any of this. A game made with Multiplayer > Create Game is served to the local network (game
+port 17567, LAN query port 29900); singleplayer games stay on the phone. Other phones and PCs on the same Wi-Fi
+find it in Multiplayer's LOCAL list. The search goes to each network's own broadcast address as well as
+255.255.255.255: some routers don't pass the latter between Wi-Fi and cable. On a PC, `--host-lan` serves a game
+to the network and `--lan-servers` prints what the LOCAL list would find.
 
 ## Logs and bug reports
 

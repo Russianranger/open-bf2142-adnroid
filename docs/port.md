@@ -95,6 +95,24 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
 - The log names the GPU, its driver and the ASTC support (`SDL_GetGPUDeviceProperties`), and the SoC, ABI and
   Vulkan version (`[android] device:`). The launcher warns when Android reports no Vulkan, and shows the last
   run's crash, GPU error or watchdog line.
+- LAN: the rewrite's menu played Multiplayer > Create Game as a local game, and its hosted games listen on
+  127.0.0.1 only (`HostSetup::loopbackOnly`, never cleared). A menu game in any mode but gpm_sp is now served on
+  every interface (`--host-lan` on the command line; `BF2142_LAN_HOST=0` keeps games local). The LAN search
+  (`net::browseLan`) takes comma-separated addresses and adds every interface's broadcast to 255.255.255.255: a
+  phone on the Wi-Fi answered the PC only at 192.168.81.255. Tested: PC to PC over the network, and the PC
+  joining a Titan game the A25 created.
+- Bots: up to 255 (BF2142's limit; the BF2 port's 63 came from BF2). On a PC, Suez Canal 64 with 255 bots took
+  47 s of CPU for 60 s of play (246 alive at once), so a phone keeps up with a few dozen.
+- The flight stick: the rewrite turns a tick's summed look (5 degrees a full input, 0.15 degrees a count) into
+  a gunship's roll and pitch, 1000 counts a second whatever the frame rate; the BF2 port's 11.1 counts a frame
+  gave a third of the input.
+- After a death the spawn screen frees the pointer, which put the touch controls in menu mode (ESC and KEYS
+  only, no SPAWN). The game now publishes that it is in a round, the spawn screen as HUD mode 1 whenever it is
+  up, and any other pointer as a HUD screen.
+- Mods: the engine searches the mod first and the base game for loose files and install-relative archives (a
+  test mod mounting `mods/bf2142/...` rendered a level exactly like the base game). Mod.activateMod's restart
+  (an exec) becomes, on Android, the mod written to the game folder's `.mod`, exit code 75, and the launcher
+  starting the game again.
 - `BF2142_BOTS` / `BF2142_BOT_SKILL`: the launcher's bots for every game the menu starts (the singleplayer page
   sets 16 itself). `BF2142_SETTINGS_DEFAULTS`: the launcher's graphics as the defaults of a profile made in game.
 - The Android keyboard: SDL shows it whenever text input starts, and the engine starts text input whenever a

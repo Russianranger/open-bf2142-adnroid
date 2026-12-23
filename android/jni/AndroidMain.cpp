@@ -175,11 +175,14 @@ JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_native
 // to point at its entries, and the touch controls steer it from the SPOT or ORDERS finger as in play); 0 in
 // menus and on the HUD's screens.
 extern "C" int bf2142AndroidRoseOpen();
+extern "C" int bf2142AndroidInRound();
 JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2142_GameActivity_nativeInGame(JNIEnv*, jclass)
 {
     SDL_Window* window = SDL_GetKeyboardFocus();
     if (!window) window = SDL_GetMouseFocus();
-    return (window && SDL_GetWindowRelativeMouseMode(window)) || bf2142AndroidRoseOpen() ? 1 : 0;
+    // also in a round with the pointer up (the spawn screen after a death, maps): the published HUD mode tells
+    // the touch controls which screen, and with none they stay in play (SPAWN while dead)
+    return (window && SDL_GetWindowRelativeMouseMode(window)) || bf2142AndroidRoseOpen() || bf2142AndroidInRound() ? 1 : 0;
 }
 
 // The game is on screen (the watchdog stays quiet while it is not: SDL holds the game thread then).
@@ -215,6 +218,17 @@ int SDL_main(int argc, char* argv[])
     const int result = bf2142_main(argc, argv);
     fprintf(stderr, "[android] the game ended (%d)\n", result);
     fflush(stdout);
+    if (result == 75) {
+        // the menu switched mods (Mod.activateMod): the launcher starts the game again with the new .mod
+        JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+        jclass activity = env ? env->FindClass("io/github/sami16kazah/openbf2142/GameActivity") : nullptr;
+        jmethodID relaunch = activity ? env->GetStaticMethodID(activity, "relaunch", "()V") : nullptr;
+        if (relaunch) {
+            env->CallStaticVoidMethod(activity, relaunch);
+            fprintf(stderr, "[android] starting again with the mod the menu chose\n");
+        }
+        if (env && env->ExceptionCheck()) env->ExceptionClear();
+    }
     // The engine's statics are not made for a second run in the same process: end it, the launcher stays.
     _exit(result);
 }

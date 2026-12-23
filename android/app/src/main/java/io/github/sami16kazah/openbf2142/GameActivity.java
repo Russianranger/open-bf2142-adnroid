@@ -1,6 +1,7 @@
 package io.github.sami16kazah.openbf2142;
 
 import android.content.Context;
+import android.content.Intent;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -63,7 +64,37 @@ public class GameActivity extends SDLActivity {
             args.add("--online");
         }
         if (!Settings.load(this).movies) args.add("--no-movies");
+        // the LAN search (Multiplayer > LOCAL): the broadcast address of each local network (Wi-Fi, the phone's
+        // hotspot) besides 255.255.255.255, which leaves by the default network (mobile data, say)
+        args.add("--lan");
+        args.add(lanAddresses());
         return args.toArray(new String[0]);
+    }
+
+    /** The menu switched mods (native exit code 75): the launcher, in its own process, starts the game again. */
+    static void relaunch() {
+        GameActivity a = current;
+        if (a == null) return;
+        Intent again = new Intent(a, SetupActivity.class).putExtra(SetupActivity.EXTRA_PLAY, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        a.startActivity(again);
+    }
+
+    /** The IPv4 broadcast addresses of the networks the phone is on, then 255.255.255.255 (comma-separated). */
+    static String lanAddresses() {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InterfaceAddress a : ni.getInterfaceAddresses()) {
+                    java.net.InetAddress broadcast = a.getBroadcast();
+                    if (broadcast instanceof java.net.Inet4Address) out.add(broadcast.getHostAddress());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        out.add("255.255.255.255");
+        return String.join(",", out);
     }
 
     @Override
@@ -203,6 +234,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onPause() {
         if (nativeReady) nativeVisible(false);
+        stopGyro();
         super.onPause();
     }
 
@@ -210,6 +242,54 @@ public class GameActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         if (nativeReady) nativeVisible(true);
+        startGyro();
+    }
+
+    // --- gyroscope aiming (TouchSettings.gyro): the phone's rotation rates, turned into the screen's axes, as
+    // look movement for the touch controls
+    private android.hardware.SensorManager sensors;
+    private long gyroAt;
+    private final android.hardware.SensorEventListener gyroListener = new android.hardware.SensorEventListener() {
+        @Override public void onSensorChanged(android.hardware.SensorEvent e) {
+            if (gyroAt == 0) {
+                gyroAt = e.timestamp;
+                return;
+            }
+            float dt = Math.min((e.timestamp - gyroAt) * 1e-9f, 0.1f);
+            gyroAt = e.timestamp;
+            // device axes (portrait: x right, y up, z out of the screen) to the screen's at its rotation
+            float x = e.values[0], y = e.values[1];
+            float sx, sy;
+            switch (getWindowManager().getDefaultDisplay().getRotation()) {
+                case android.view.Surface.ROTATION_90: sx = y; sy = -x; break;
+                case android.view.Surface.ROTATION_180: sx = -x; sy = -y; break;
+                case android.view.Surface.ROTATION_270: sx = -y; sy = x; break;
+                default: sx = x; sy = y; break;
+            }
+            // a little dead zone against the sensor's noise when the phone is held still
+            if (Math.abs(sx) < 0.015f) sx = 0;
+            if (Math.abs(sy) < 0.015f) sy = 0;
+            // turning the phone right (clockwise from above) turns the view right; tipping its top towards you
+            // looks up (mouse down is positive y)
+            if (pad != null && (sx != 0 || sy != 0)) pad.gyro(-sy * dt, -sx * dt);
+        }
+        @Override public void onAccuracyChanged(android.hardware.Sensor s, int accuracy) {}
+    };
+
+    private void startGyro() {
+        if (TouchSettings.load(this).gyro == TouchSettings.GYRO_OFF) return;
+        sensors = (android.hardware.SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        android.hardware.Sensor gyro = sensors != null ? sensors.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) : null;
+        if (gyro == null) {
+            if (nativeReady) log("[android] gyroscope aiming is on, but the phone has no gyroscope");
+            return;
+        }
+        gyroAt = 0;
+        sensors.registerListener(gyroListener, gyro, android.hardware.SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    private void stopGyro() {
+        if (sensors != null) sensors.unregisterListener(gyroListener);
     }
 
     @Override

@@ -141,6 +141,35 @@ final class GameImport {
         }
     }
 
+    /** A mod: the picked folder, or one up to two below it, holding a Mod.desc: {document id, folder name}. */
+    String[] findMod(String docId, String name, int depth) {
+        String[][] kids = list(docId);
+        for (String[] k : kids) if (!isDir(k) && k[1].equalsIgnoreCase("mod.desc")) return new String[] {docId, name};
+        if (depth >= 2) return null;
+        for (String[] k : kids) {
+            if (!isDir(k)) continue;
+            String[] hit = findMod(k[0], k[1], depth + 1);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    /** The picked folder's own name. */
+    String rootName() {
+        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, root());
+        try (Cursor c = context.getContentResolver().query(doc,
+                new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {
+        }
+        return "mod";
+    }
+
+    /** Copies a mod's folder into `dest` (game/mods/<name>), without Windows programs. */
+    void fromMod(String docId, File dest, Listener listener) throws Exception {
+        copyTree(docId, dest, new long[1], listener);
+    }
+
     private static boolean isWindowsProgram(String name) {
         String n = name.toLowerCase(java.util.Locale.ROOT);
         return n.endsWith(".exe") || n.endsWith(".dll") || n.endsWith(".ocx") || n.endsWith(".sys");

@@ -10,7 +10,7 @@ import java.util.Properties;
 /** The launcher's settings (files/launcher.properties): what the game and the touch controls read at start. */
 final class Settings {
     int bots = 15;          // bots in singleplayer and co-op games the phone hosts (GeneralSettings.MaxBots)
-    int botSkill = 50;      // per cent (GeneralSettings.BotSkill)
+    int botSkill = 75;      // per cent (GeneralSettings.BotSkill); at 50 bots hit 5 % of their shots, at 90 9 %
     boolean allUnlocks = true;
     int graphics = Graphics.DEFAULT;
     int renderScale = 0;    // per cent of the screen the frame is drawn at; 0: the graphics setting's
@@ -41,7 +41,7 @@ final class Settings {
         } catch (Exception ignored) {
             return s;
         }
-        s.bots = clamp(num(p, "bots", s.bots), 0, 63);
+        s.bots = clamp(num(p, "bots", s.bots), 0, 255); // BF2142's own limit (BF2: 63)
         s.botSkill = clamp(num(p, "botSkill", s.botSkill), 0, 100);
         s.allUnlocks = num(p, "allUnlocks", 1) != 0;
         s.graphics = clamp(num(p, "graphics", s.graphics), 0, Graphics.NAMES.length - 1);

@@ -12,6 +12,12 @@ final class TouchSettings {
     /** AIM button modes: each tap toggles the zoom; zoomed while touched; a toggle, but a touch of 400 ms
      *  or more that starts unzoomed zooms only until the lift. */
     static final int AIM_TOGGLE = 0, AIM_HOLD = 1, AIM_PEEK = 2;
+    /** Gyroscope aiming: off, whenever the view can be aimed, or only while the weapon is zoomed. */
+    static final int GYRO_OFF = 0, GYRO_ALWAYS = 1, GYRO_ZOOMED = 2;
+    int gyro = GYRO_OFF;
+    /** Gyroscope speed, percent of one to one (the view turns as far as the phone). */
+    int gyroSpeed = 100;
+    boolean gyroInvertY;
 
     /** Look (drag on the right, infantry) speed, percent of the default. */
     int look = 100;
@@ -105,6 +111,9 @@ final class TouchSettings {
         s.voice = p.getBoolean("voice", false);
         s.pedals = clamp(p.getInt("pedals", 0), 0, 7);
         s.tips = p.getInt("tips", 0);
+        s.gyro = clamp(p.getInt("gyro", s.gyro), GYRO_OFF, GYRO_ZOOMED);
+        s.gyroSpeed = clamp(p.getInt("gyroSpeed", s.gyroSpeed), 25, 300);
+        s.gyroInvertY = p.getBoolean("gyroInvertY", false);
         return s;
     }
 
@@ -119,7 +128,8 @@ final class TouchSettings {
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
                 .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax)
-                .putBoolean("voice", voice).putInt("pedals", pedals).commit();   // on disk before the game process reads it
+                .putBoolean("voice", voice).putInt("pedals", pedals)
+                .putInt("gyro", gyro).putInt("gyroSpeed", gyroSpeed).putBoolean("gyroInvertY", gyroInvertY).commit();   // on disk before the game process reads it
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */
