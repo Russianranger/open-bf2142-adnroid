@@ -228,11 +228,18 @@ public class SetupActivity extends Activity {
 
         heading(root, "Graphics");
         note(root, "The phone's GPU has no DXT textures, so they are unpacked when loaded: Medium (the default) "
-                + "loads big textures at half size (a quarter of the memory), Low at a quarter. The frame is drawn "
-                + "smaller than the screen and scaled up.");
-        choice(root, "Graphics", Graphics.NAMES, settings.graphics, v -> settings.graphics = v);
+                + "loads big textures at half size (a quarter of the memory), Low at a quarter, Very low at an eighth "
+                + "with the game's lowest settings and a shorter view. The frame is drawn smaller than the screen and "
+                + "scaled up.");
+        choice(root, "Graphics", Graphics.shownNames(), Graphics.shownIndex(settings.graphics),
+                v -> settings.graphics = Graphics.SHOWN[v]);
         slider(root, "Drawing resolution (% of the screen; 0 = the graphics setting's)", 0, 100, settings.renderScale,
                 v -> settings.renderScale = v == 0 ? 0 : Math.max(30, v));
+        final int[] caps = {30, 45, 60, 0};
+        int capIndex = 2;
+        for (int i = 0; i < caps.length; i++) if (caps[i] == settings.fpsCap) capIndex = i;
+        choice(root, "Frame rate limit (steadier, cooler, longer battery)", new String[] {"30 fps", "45 fps", "60 fps",
+                "Off (the screen's rate)"}, capIndex, v -> settings.fpsCap = caps[v]);
 
         heading(root, "Touch controls");
         note(root, "Only the buttons that work right now are shown and MORE holds every other key. SPOT and ORDERS: "
@@ -335,6 +342,17 @@ public class SetupActivity extends Activity {
             settings.name = typed;
             settings.save(this);
             setMod(game, mods.length > 0 ? mods[Math.max(0, Math.min(mods.length - 1, modPick[0]))][0] : "bf2142");
+            if (!hasVulkan(this) && !vulkanWarned) {
+                // SDL draws through Vulkan on Android; without a driver the game cannot open its window
+                vulkanWarned = true;
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("No Vulkan driver reported")
+                        .setMessage("OpenBF2142 draws with Vulkan (1.0 or newer) and this phone does not report a "
+                                + "Vulkan GPU driver, so the game will probably not start. Press Play again to try anyway.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                return;
+            }
             play.setEnabled(false);
             play.setText("Preparing...");
             new Thread(() -> {
@@ -354,6 +372,15 @@ public class SetupActivity extends Activity {
             }).start();
         });
         root.addView(play, 2);   // under the title and the build
+        String problem = lastRunProblem(new File(getExternalFilesDir(null), "openbf2142.log"));
+        if (problem != null) {
+            TextView t = new TextView(this);
+            t.setText("The last game ended with a problem: " + problem + "\nFor a bug report, attach "
+                    + new File(getExternalFilesDir(null), "openbf2142.log").getAbsolutePath());
+            t.setTextColor(Color.rgb(255, 170, 120));
+            t.setPadding(0, 0, 0, 8);
+            root.addView(t, 3);
+        }
 
         Button again = new Button(this);
         again.setText("Import the game files again");
@@ -371,6 +398,50 @@ public class SetupActivity extends Activity {
 
     /** Unpacks the APK's engine tables (assets/engine) and Python's standard library (assets/python-stdlib.zip)
      *  into the app's files, once per build. */
+    /** A crash, a GPU that could not be opened, or a game that stopped drawing, from the last run's log. */
+    static String lastRunProblem(File log) {
+        if (!log.isFile()) return null;
+        String found = null;
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(log, "r")) {
+            long from = Math.max(0, f.length() - 64 * 1024);
+            f.seek(from);
+            byte[] tail = new byte[(int) (f.length() - from)];
+            f.readFully(tail);
+            for (String line : new String(tail, java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                if (line.startsWith("[crash] signal") || line.contains("SDL_CreateGPUDevice:") || line.contains("SDL_ClaimWindowForGPUDevice:")
+                        || line.contains(" pipeline: ")
+                        || line.startsWith("[watchdog] no frame")) found = line.trim();
+                if (line.startsWith("[watchdog] frames again")) found = null;
+            }
+        } catch (Exception ignored) {
+        }
+        return found;
+    }
+
+    private boolean vulkanWarned;
+
+    /** Vulkan 1.0.3 or newer in hardware (Android's own feature flag). */
+    static boolean hasVulkan(android.content.Context context) {
+        return context.getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x400003);
+    }
+
+    /** The SoC, CPU ABI and Vulkan version for the log (bug reports from other phones). */
+    static String deviceSummary(android.content.Context context) {
+        String soc = android.os.Build.HARDWARE;
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            soc = android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL + " (" + android.os.Build.HARDWARE + ")";
+        }
+        String vulkan = "none";
+        for (android.content.pm.FeatureInfo f : context.getPackageManager().getSystemAvailableFeatures()) {
+            if (android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name)) {
+                vulkan = (f.version >> 22) + "." + ((f.version >> 12) & 0x3ff) + "." + (f.version & 0xfff);
+            }
+        }
+        return android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", SoC " + soc + ", ABI "
+                + android.os.Build.SUPPORTED_ABIS[0] + ", Vulkan " + vulkan;
+    }
+
     private void prepareRuntime(Progress progress) throws Exception {
         // singleplayer and co-op at 16, 32 and 64 players in the levels' menus (quick: a few text files)
         MapSizes.apply(game);

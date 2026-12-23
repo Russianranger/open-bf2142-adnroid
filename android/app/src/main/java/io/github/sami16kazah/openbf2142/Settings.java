@@ -26,6 +26,7 @@ final class Settings {
     int bigMaps = BIG_LAYOUT;
     /** The local account and soldier name for offline play (made the first time). */
     String name = "Player";
+    int fpsCap = 60;        // frames a second at most (0: the screen's rate); a 120 Hz screen draws menus at 120
     boolean movies = false; // the intro movies (not played on Android yet: no Bink decoder)
 
     private static File file(Context c) {
@@ -50,6 +51,8 @@ final class Settings {
         String n = p.getProperty("name", s.name).trim();
         if (n.matches("[A-Za-z0-9_\\-\\[\\]]{1,20}")) s.name = n;
         s.movies = num(p, "movies", 0) != 0;
+        s.fpsCap = num(p, "fpsCap", s.fpsCap);
+        if (s.fpsCap != 0 && s.fpsCap != 30 && s.fpsCap != 45 && s.fpsCap != 60) s.fpsCap = 60;
         return s;
     }
 
@@ -64,6 +67,7 @@ final class Settings {
         p.setProperty("bigMaps", Integer.toString(bigMaps));
         p.setProperty("name", name);
         p.setProperty("movies", movies ? "1" : "0");
+        p.setProperty("fpsCap", Integer.toString(fpsCap));
         try (FileOutputStream out = new FileOutputStream(file(c))) {
             p.store(out, "OpenBF2142 launcher");
         } catch (Exception ignored) {

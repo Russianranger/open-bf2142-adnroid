@@ -98,7 +98,7 @@ index 91d269b..6f0941e 100644
  		m_world.setAiSpawnTest({});
  	}
 diff --git a/src/Game/GameWorld.cpp b/src/Game/GameWorld.cpp
-index de168c0..25e313c 100644
+index de168c0..e68ea7f 100644
 --- a/src/Game/GameWorld.cpp
 +++ b/src/Game/GameWorld.cpp
 @@ -1,3 +1,4 @@
@@ -158,8 +158,157 @@ index de168c0..25e313c 100644
  	if ((!withSquad && !mobile && choices.empty()) || !soldier) {
  		return nullptr;
  	}
+@@ -11062,10 +11083,9 @@ bool GameWorld::partBone(uint32_t object, const std::string& part, anim::Matrix&
+ 	if (!m_bonedObjects.count(object)) {
+ 		return false;
+ 	}
+-	for (const Body& body : m_bodies) {
+-		if (body.object != object) {
+-			continue;
+-		}
++	// [OpenBF2142 port] the object's first body by findBody, not a scan of all bodies for each part
++	for (const Body* found = findBody(object); found; found = nullptr) {
++		const Body& body = *found;
+ 		// The skeleton's bones (0x0063d2f0's 0x008b8880), then each bone
+ 		// part's local matrix from its bone's record (0x0063d470: instance
+ 		// +4, 0x48 bytes a bone, the bone's local matrix; the shipped bundle
+@@ -12194,9 +12214,18 @@ float GameWorld::objectRadius(uint32_t object) const
+ 
+ GameWorld::Body* GameWorld::findBody(uint32_t object)
+ {
+-	for (Body& body : m_bodies) {
+-		if (body.object == object) {
+-			return &body;
++	// [OpenBF2142 port] the index's entry when it still holds the object, else the scan (which notes it)
++	if (const auto known = m_bodyIndex.find(object);
++		known != m_bodyIndex.end() && known->second < m_bodies.size() && m_bodies[known->second].object == object) {
++		return &m_bodies[known->second];
++	}
++	for (size_t i = 0; i < m_bodies.size(); ++i) {
++		if (m_bodies[i].object == object) {
++			if (m_bodyIndex.size() > 4 * m_bodies.size() + 64) {
++				m_bodyIndex.clear(); // ids of bodies long gone
++			}
++			m_bodyIndex[object] = i;
++			return &m_bodies[i];
+ 		}
+ 	}
+ 	return nullptr;
+@@ -12217,10 +12246,8 @@ std::vector<uint32_t> GameWorld::vehicleObjects() const
+ 
+ const Vehicle* GameWorld::vehicle(uint32_t object) const
+ {
+-	for (const Body& body : m_bodies) {
+-		if (body.object == object) {
+-			return body.vehicle.get();
+-		}
++	if (const Body* body = findBody(object)) {
++		return body->vehicle.get(); // the first body of the object, as the scan was
+ 	}
+ 	for (const Spinner& spinner : m_spinners) {
+ 		if (spinner.object == object) {
+@@ -12250,6 +12277,85 @@ const FireArm* GameWorld::playerWeapon(int id) const
+ 	return player && player->alive ? player->weapon.get() : nullptr;
+ }
+ 
++bool GameWorld::mayPoseParts(uint32_t object) const
++{
++	// Every way partPose and partBone (lookAtPart aside) answer true: a bone-posed body or deployable, a vehicle,
++	// a Titan or pod, a silo (its own, a client's remote pose, or a placed one used as scenery).
++	if (m_bonedObjects.count(object) || vehicle(object) || isTitan(object) || m_remotePartPose) {
++		return true;
++	}
++	if (std::any_of(m_pods.begin(), m_pods.end(), [object](const Pod& p) { return p.object == object; })
++		|| std::any_of(m_silos.begin(), m_silos.end(), [object](const Silo& s) { return s.object == object; })) {
++		return true;
++	}
++	const world::Object* placed = m_objects.find(object);
++	return placed && placed->objectTemplate() && placed->objectTemplate()->name().compare(0, 12, "missile_silo") == 0;
++}
++
++bool GameWorld::mayPoseName(uint32_t object, const Vehicle* state, const std::string& part) const
++{
++	const world::Object* placed = m_objects.find(object);
++	const auto known = placed && placed->objectTemplate() ? m_layouts.find(placed->objectTemplate()->name()) : m_layouts.end();
++	const void* layout = known != m_layouts.end() ? &known->second : nullptr;
++	PoseNames& entry = m_poseNames[object];
++	if (entry.names.empty() || entry.state != state || entry.layout != layout) {
++		if (m_poseNames.size() > 4096) {
++			m_poseNames.clear(); // objects long gone
++			return mayPoseName(object, state, part);
++		}
++		entry.state = state;
++		entry.layout = layout;
++		entry.names.clear();
++		entry.names.insert(std::string()); // never empty once made
++		const auto add = [&entry](const std::string& name) {
++			if (!name.empty()) {
++				entry.names.insert(name);
++			}
++		};
++		if (known != m_layouts.end()) {
++			for (const SeatLayout& seat : known->second.seats) {
++				add(seat.camera);
++				add(seat.yawBundle);
++				add(seat.pitchBundle);
++				add(seat.weapon);
++				for (const SeatWeapon& w : seat.weapons) {
++					add(w.weapon);
++				}
++				for (const SeatLayout::PitchPart& more : seat.moreYawBundles) {
++					add(more.name);
++				}
++				for (const SeatLayout::PitchPart& more : seat.morePitchBundles) {
++					add(more.name);
++				}
++			}
++		}
++		if (state) {
++			for (const Vehicle::Wheel& wheel : state->wheels()) {
++				add(wheel.spring);
++				add(wheel.steering);
++			}
++			for (const Vehicle::Part& p : state->parts()) {
++				add(p.name);
++			}
++		}
++	}
++	return entry.names.count(part) != 0;
++}
++
++int GameWorld::partsPosedFlags(uint32_t object) const
++{
++	return (mayPoseParts(object) ? 1 : 0) | (m_bonedObjects.count(object) ? 2 : 0) | (vehicle(object) ? 4 : 0);
++}
++
++bool GameWorld::partMayMove(uint32_t object, const std::string& pose) const
++{
++	// a silo's parts, a client's remote poses, or a name among the vehicle's, Titan's or pod's seats, wheels, parts
++	const size_t slash = pose.rfind('/');
++	const std::string name = slash == std::string::npos ? pose : pose.substr(slash + 1);
++	return m_remotePartPose || sameName(name, "Missile_Silo_base") || sameName(name, "Missile_Silo_Barrel")
++		|| mayPoseName(object, vehicle(object), name);
++}
++
+ bool GameWorld::partPose(uint32_t object, const std::string& part, world::Vec3& offset, world::Vec3& rotation, int preferredSeat) const
+ {
+ 	// "<bundle>/<part>" (LevelRenderer): the seat whose yaw bundle that is
+@@ -12295,10 +12401,9 @@ bool GameWorld::partPose(uint32_t object, const std::string& part, world::Vec3&
+ 		return false;
+ 	}
+ 	// A gunner's bundles: the yaw one turns, the pitch one tilts (down positive).
+-	for (const Body& body : m_bodies) {
+-		if (body.object != object || body.guns.empty()) {
+-			continue;
+-		}
++	// [OpenBF2142 port] the object's body by findBody (one body an object) instead of a scan of all for each part
++	for (const Body* found = findBody(object); found && !found->guns.empty(); found = nullptr) {
++		const Body& body = *found;
+ 		const auto known = m_layouts.find(m_objects.find(object)->objectTemplate()->name());
+ 		// A seat's camera turned by the mouse, about its pivot.
+ 		for (size_t n = 0; known != m_layouts.end() && n <= known->second.seats.size(); ++n) {
 diff --git a/src/Game/GameWorld.h b/src/Game/GameWorld.h
-index d0ee08d..a80ab52 100644
+index d0ee08d..6925d44 100644
 --- a/src/Game/GameWorld.h
 +++ b/src/Game/GameWorld.h
 @@ -223,6 +223,9 @@ struct ControlPoint {
@@ -172,6 +321,58 @@ index d0ee08d..a80ab52 100644
  class GameWorld {
  public:
  	GameWorld(world::ObjectTemplateManager& templates, world::ObjectManager& objects, uint32_t seed = 0x759dc150);
+@@ -1647,6 +1650,41 @@ public:
+ 	// an offset and yaw/pitch/roll in degrees before the part's own
+ 	// placement; false for parts the game does not move.
+ 	bool partPose(uint32_t object, const std::string& part, world::Vec3& offset, world::Vec3& rotation, int preferredSeat = -1) const;
++	// [OpenBF2142 port] Whether partPose or partBone can answer for any part of the object but a LookAtObject
++	// (asked by the drawing once an object a frame, so scenery skips a call per part). Not in the original.
++	bool mayPoseParts(uint32_t object) const;
++	// [OpenBF2142 port] Whether partPose's vehicle, Titan and pod cases could match the part's name at all: the
++	// names of the object's seat cameras, bundles and weapons, wheels and parts, kept per object (partPose
++	// compared every part asked with all of them, which on a 64-player map took most of a phone's frame).
++	bool mayPoseName(uint32_t object, const Vehicle* state, const std::string& part) const;
++	// [OpenBF2142 port] For the drawing: each frame, 1 mayPoseParts, 2 bone-posed now, 4 a vehicle state; and
++	// once per part while those stay: whether partPose may answer for it (`pose`: the name it is asked with).
++	int partsPosedFlags(uint32_t object) const;
++	bool partMayMove(uint32_t object, const std::string& pose) const;
++	struct CiHash {
++		size_t operator()(const std::string& s) const
++		{
++			size_t h = 1469598103934665603ull;
++			for (const unsigned char c : s) {
++				h = (h ^ static_cast<size_t>(std::tolower(c))) * 1099511628211ull;
++			}
++			return h;
++		}
++	};
++	struct CiEqual {
++		bool operator()(const std::string& a, const std::string& b) const
++		{
++			return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
++				return std::tolower(x) == std::tolower(y);
++			});
++		}
++	};
++	struct PoseNames {
++		const Vehicle* state = nullptr;
++		const void* layout = nullptr;
++		std::unordered_set<std::string, CiHash, CiEqual> names;
++	};
++	mutable std::unordered_map<uint32_t, PoseNames> m_poseNames;
+ 	// A vehicle's seats and entry points, from its template tree: each
+ 	// PlayerControlObject with seatInformation is a seat (the root first:
+ 	// the driver), with its exit (setSoldierExitLocation), and the gun its
+@@ -3698,6 +3736,9 @@ private:
+ 	std::function<void(const BlastRayTrace&)> m_blastRayTraceSink;
+ 	std::vector<uint32_t> m_checked; // object ids already considered for a body (sorted)
+ 	std::vector<Body> m_bodies;
++	// [OpenBF2142 port] where an object's body was last found in m_bodies (findBody checks the entry and falls
++	// back to the scan): the drawing asks for vehicles' parts many times a frame. Not in the original.
++	mutable std::unordered_map<uint32_t, size_t> m_bodyIndex;
+ 	// A static root whose RotationalBundle turns by itself (the commander assets' dishes): the parts' state alone, no body.
+ 	struct Spinner {
+ 		uint32_t object = 0;
 diff --git a/src/Game/PortReach.h b/src/Game/PortReach.h
 new file mode 100644
 index 0000000..3e4b3b3
@@ -814,7 +1015,7 @@ index ad9e518..315af44 100644
  		}
  	};
 diff --git a/src/Main/Viewer.cpp b/src/Main/Viewer.cpp
-index a92fab6..bd1125c 100644
+index a92fab6..2e10372 100644
 --- a/src/Main/Viewer.cpp
 +++ b/src/Main/Viewer.cpp
 @@ -1,4 +1,8 @@
@@ -834,7 +1035,21 @@ index a92fab6..bd1125c 100644
  #include <algorithm>
  #include <cmath>
  #include <vector>
-@@ -704,6 +709,10 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -528,6 +533,13 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+ 		render::GpuContext::Target target;
+ 		Uint64 last = SDL_GetTicksNS();
+ 		const Uint64 start = last;
++		// [OpenBF2142 port] BF2142_FPS_CAP=<frames a second>: the loop waits out the rest of each frame (a phone's
++		// 120 Hz screen otherwise draws menus at 120 fps; an even 30 or 45 in play feels smoother and runs cooler).
++		static const double fpsCap = [] {
++			const char* value = std::getenv("BF2142_FPS_CAP");
++			return value ? std::max(0.0, std::atof(value)) : 0.0;
++		}();
++		Uint64 capLast = last;
+ 		shown.opened = last; // scripted input starts after the level is ready
+ 		MissileViewSmoothing viewSmoothing;
+ 		TickTimer ticks(10, 30.0f); // as BF2Engine
+@@ -704,6 +716,10 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  			const bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
  			const bool capture = gameplayMouseCaptureWanted(playing, pointer, menuUp, focused);
  			const char* pointerWhy = options.pointerReason ? options.pointerReason() : nullptr;
@@ -845,7 +1060,7 @@ index a92fab6..bd1125c 100644
  			const bool confine = gameplayPointerConfined(playing, pointer, menuUp, focused, pointerWhy);
  			if (capture != captureWantedBefore) {
  				SDL_SetWindowRelativeMouseMode(window, capture);
-@@ -1065,6 +1074,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -1065,6 +1081,45 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  				stats.dropFrame(Stats::now()); // nothing drawn: not a frame
  				continue;
  			}
@@ -891,7 +1106,7 @@ index a92fab6..bd1125c 100644
  			gpu->ensureDepth(target, width, height);
  			if (options.onCamera) {
  				const render::Vec3f forward = camera.forward();
-@@ -1089,6 +1137,18 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+@@ -1089,10 +1144,31 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
  				Stats::Scope timed(Stats::Draw);
  				level.draw(commands, swapchain, target, camera, sources.lights);
  			}
@@ -910,7 +1125,20 @@ index a92fab6..bd1125c 100644
  			{
  				Stats::Scope timed(Stats::Submit);
  				SDL_SubmitGPUCommandBuffer(commands);
-@@ -1217,6 +1277,9 @@ Window::MenuScreen::~MenuScreen() { m_state->window.impl->gpu->releaseTarget(m_s
+ 			}
++			if (fpsCap > 0) {
++				const Uint64 due = capLast + static_cast<Uint64>(1e9 / fpsCap);
++				Uint64 nowNs = SDL_GetTicksNS();
++				if (nowNs < due) {
++					SDL_DelayPrecise(due - nowNs);
++					nowNs = due;
++				}
++				capLast = nowNs;
++			}
+ 			if (const std::string report = stats.endFrame(Stats::now()); !report.empty()) {
+ 				std::printf("%s\n", report.c_str());
+ 				std::fflush(stdout);
+@@ -1217,6 +1293,9 @@ Window::MenuScreen::~MenuScreen() { m_state->window.impl->gpu->releaseTarget(m_s
  bool Window::MenuScreen::frame()
  {
  	Window::Impl& shown = *m_state->window.impl;
@@ -921,7 +1149,7 @@ index a92fab6..bd1125c 100644
  	SDL_Event event;
  	while (SDL_PollEvent(&event)) {
 diff --git a/src/Main/main.cpp b/src/Main/main.cpp
-index 95f94e6..a33392d 100644
+index 95f94e6..6ea2adc 100644
 --- a/src/Main/main.cpp
 +++ b/src/Main/main.cpp
 @@ -161,6 +161,16 @@
@@ -1316,6 +1544,18 @@ index 95f94e6..a33392d 100644
  				run(areas.c_str());
  			}
  		}
+@@ -11502,6 +11811,11 @@ int runGame(Options& options, Session& session)
+ 			return round.partBone(object, part, local);
+ 		};
+ 		sources.partLook = [&round](uint32_t object, const std::string& part) { return round.titanPartLook(object, part); };
++		// [OpenBF2142 port] a joined game's ghosts pose parts too (partPose below)
++		sources.partsPosed = [&round, &session](uint32_t object) { return session.client ? 7 : round.partsPosedFlags(object); };
++		sources.partMoves = [&round, &session](uint32_t object, const std::string& pose) {
++			return session.client || round.partMayMove(object, pose);
++		};
+ 		sources.vehicleWreckLook = [&round](uint32_t object) { return round.vehicleWreckLook(object); };
+ 		sources.partPose = [&round, &session, &ghostObjects](uint32_t object, const std::string& part, world::Vec3& offset,
+ 							   world::Vec3& rotation) {
 diff --git a/src/Net/Fesl.cpp b/src/Net/Fesl.cpp
 index 45f30a6..7c8a1a1 100644
 --- a/src/Net/Fesl.cpp
@@ -1530,17 +1770,19 @@ index 8806cd8..bd8c4de 100644
  file(READ "${PY2COMPAT}" compat)
 diff --git a/src/Render/BcDecode.h b/src/Render/BcDecode.h
 new file mode 100644
-index 0000000..c4eaa1b
+index 0000000..9b34e1f
 --- /dev/null
 +++ b/src/Render/BcDecode.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,145 @@
 +// [Android port] CPU decoding of BC1/BC2/BC3 (DXT1/3/5) to RGBA8 for GPUs that cannot sample them
 +// (phones: Mali and Adreno have no BC formats on Vulkan). GpuContext::createTexture uses it when
 +// SDL_GPUTextureSupportsFormat says no. Not part of the original game.
 +#pragma once
 +
++#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
++#include <thread>
 +#include <vector>
 +
 +namespace dice::hfe::render::bc {
@@ -1583,7 +1825,12 @@ index 0000000..c4eaa1b
 +	}
 +}
 +
-+// format: 1 = BC1, 2 = BC2, 3 = BC3. Returns width * height * 4 bytes.
++// Block rows [firstRow, endRow) of an image into `out` (width * height * 4 bytes).
++inline void decodeRows(int format, const uint8_t* data, uint32_t width, uint32_t height, uint32_t firstRow, uint32_t endRow,
++	uint8_t* out);
++
++// format: 1 = BC1, 2 = BC2, 3 = BC3. Returns width * height * 4 bytes. A big image is split by block rows over
++// a few threads (a phone decodes a level's textures while it loads, and new ones mid-game).
 +inline std::vector<uint8_t> decode(int format, const uint8_t* data, size_t size, uint32_t width, uint32_t height)
 +{
 +	std::vector<uint8_t> out(static_cast<size_t>(width) * height * 4);
@@ -1592,8 +1839,34 @@ index 0000000..c4eaa1b
 +	if (size < static_cast<size_t>(bw) * bh * blockBytes) {
 +		return out;
 +	}
++	static const unsigned cores = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
++	const unsigned threads = static_cast<uint64_t>(width) * height >= 256u * 256u ? std::min<unsigned>(cores, bh) : 1;
++	if (threads <= 1) {
++		decodeRows(format, data, width, height, 0, bh, out.data());
++		return out;
++	}
++	std::vector<std::thread> helpers;
++	const uint32_t step = (bh + threads - 1) / threads;
++	for (unsigned t = 1; t < threads; ++t) {
++		const uint32_t first = t * step, end = std::min(bh, first + step);
++		if (first < end) {
++			helpers.emplace_back(decodeRows, format, data, width, height, first, end, out.data());
++		}
++	}
++	decodeRows(format, data, width, height, 0, std::min(bh, step), out.data());
++	for (std::thread& helper : helpers) {
++		helper.join();
++	}
++	return out;
++}
++
++inline void decodeRows(int format, const uint8_t* data, uint32_t width, uint32_t height, uint32_t firstRow, uint32_t endRow,
++	uint8_t* out)
++{
++	const uint32_t bw = (width + 3) / 4;
++	const size_t blockBytes = format == 1 ? 8 : 16;
 +	uint8_t texels[16][4];
-+	for (uint32_t by = 0; by < bh; ++by) {
++	for (uint32_t by = firstRow; by < endRow; ++by) {
 +		for (uint32_t bx = 0; bx < bw; ++bx) {
 +			const uint8_t* block = data + (static_cast<size_t>(by) * bw + bx) * blockBytes;
 +			if (format == 1) {
@@ -1643,12 +1916,11 @@ index 0000000..c4eaa1b
 +			}
 +		}
 +	}
-+	return out;
 +}
 +
 +} // namespace dice::hfe::render::bc
 diff --git a/src/Render/GpuContext.cpp b/src/Render/GpuContext.cpp
-index b3d226d..da0f64d 100644
+index b3d226d..970a7fe 100644
 --- a/src/Render/GpuContext.cpp
 +++ b/src/Render/GpuContext.cpp
 @@ -1,4 +1,5 @@
@@ -1665,7 +1937,7 @@ index b3d226d..da0f64d 100644
  #include <cstring>
  
  namespace dice::hfe::render {
-@@ -64,7 +66,31 @@ SDL_GPUSampleCount sampleCountOf(uint32_t samples)
+@@ -64,7 +66,42 @@ SDL_GPUSampleCount sampleCountOf(uint32_t samples)
  std::unique_ptr<GpuContext> GpuContext::create(SDL_Window* window, std::string& error)
  {
  	std::unique_ptr<GpuContext> context(new GpuContext);
@@ -1694,11 +1966,22 @@ index b3d226d..da0f64d 100644
 +		std::printf("gpu: driver %s, BC textures %s\n", SDL_GetGPUDeviceDriver(context->m_device),
 +			SDL_GPUTextureSupportsFormat(context->m_device, SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM, SDL_GPU_TEXTURETYPE_2D,
 +				SDL_GPU_TEXTUREUSAGE_SAMPLER) ? "supported" : "decoded on the CPU");
++		// [Android port] which GPU and driver (bug reports from phones with other GPUs: Adreno, Mali, PowerVR, Xclipse)
++		const SDL_PropertiesID info = SDL_GetGPUDeviceProperties(context->m_device);
++		const auto text = [info](const char* name) {
++			const char* value = info ? SDL_GetStringProperty(info, name, nullptr) : nullptr;
++			return value && *value ? value : "?";
++		};
++		std::printf("gpu: %s, driver %s %s (%s), ASTC textures %s\n", text(SDL_PROP_GPU_DEVICE_NAME_STRING),
++			text(SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING), text(SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING),
++			text(SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING),
++			SDL_GPUTextureSupportsFormat(context->m_device, SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM, SDL_GPU_TEXTURETYPE_2D,
++				SDL_GPU_TEXTUREUSAGE_SAMPLER) ? "supported" : "unsupported");
 +	}
  	if (!context->m_device) {
  		error = std::string("SDL_CreateGPUDevice: ") + SDL_GetError();
  		return nullptr;
-@@ -936,7 +962,13 @@ SDL_GPUTexture* GpuContext::createTexture(const texture::DdsTexture& texture, bo
+@@ -936,7 +973,13 @@ SDL_GPUTexture* GpuContext::createTexture(const texture::DdsTexture& texture, bo
  	info.height = texture.height;
  	info.layer_count_or_depth = texture.cube ? 6 : texture.depth;
  	info.num_levels = texture.levelCount();
@@ -1713,7 +1996,7 @@ index b3d226d..da0f64d 100644
  		return nullptr;
  	}
  	SDL_GPUTexture* gpuTexture = SDL_CreateGPUTexture(m_device, &info);
-@@ -984,6 +1016,49 @@ SDL_GPUTexture* GpuContext::createTexture(const texture::DdsTexture& texture, bo
+@@ -984,6 +1027,49 @@ SDL_GPUTexture* GpuContext::createTexture(const texture::DdsTexture& texture, bo
  	return gpuTexture;
  }
  
@@ -1776,3 +2059,252 @@ index 15b9c80..fededb7 100644
  	SDL_GPUTexture* createRgbaTexture(uint32_t width, uint32_t height, const void* pixels);
  	void flushUploads();
  
+diff --git a/src/Render/LevelRenderer.cpp b/src/Render/LevelRenderer.cpp
+index ecccf24..6e5dcba 100644
+--- a/src/Render/LevelRenderer.cpp
++++ b/src/Render/LevelRenderer.cpp
+@@ -44,6 +44,7 @@
+ #include <optional>
+ #include <sstream>
+ 
++
+ namespace dice::hfe::render {
+ 
+ namespace {
+@@ -1164,6 +1165,124 @@ void LevelRenderer::collectParts(const LevelSources& sources, const world::Objec
+ 	}
+ }
+ 
++const std::vector<LevelRenderer::PartNode>& LevelRenderer::partTree(const LevelSources& sources,
++	const world::ObjectTemplate& objectTemplate) const
++{
++	const auto known = m_partTrees.find(&objectTemplate);
++	if (known != m_partTrees.end()) {
++		return known->second;
++	}
++	std::vector<PartNode> nodes;
++	const std::function<void(const world::ObjectTemplate&, int, int)> flatten = [&](const world::ObjectTemplate& t, int parent,
++																			 int depth) {
++		if (depth > 8) {
++			return; // as collectParts
++		}
++		for (const world::ChildTemplate& child : t.children()) {
++			const world::ObjectTemplate* childTemplate = sources.templates.find(child.name);
++			if (!childTemplate) {
++				continue;
++			}
++			PartNode node;
++			node.objectTemplate = childTemplate;
++			node.parent = parent;
++			node.rest = objectTransform(child.position, child.rotation);
++			node.name = child.name;
++			node.pose = poseName(&t, child.name);
++			const auto part = childTemplate->settings().find("geometryPart");
++			if (part != childTemplate->settings().end()) {
++				const int index = std::atoi(part->second.c_str());
++				node.geometryPart = index > 0 && index < kMaxMeshParts ? index : -1;
++			}
++			const AnimatedUVLook& look = animatedUVLook(*childTemplate);
++			node.springRotateUV = look.rotateUV && childTemplate->typeName() == "Spring";
++			node.animatedUV = look.settings.any() ? &look : nullptr;
++			node.blends = blendsBetweenTicks(*childTemplate);
++			const std::string& type = childTemplate->typeName();
++			node.lookAt = type.size() == 12 && std::equal(type.begin(), type.end(), "lookatobject",
++				[](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; });
++			nodes.push_back(std::move(node));
++			flatten(*childTemplate, static_cast<int>(nodes.size()) - 1, depth + 1);
++		}
++	};
++	flatten(objectTemplate, -1, 0);
++	return m_partTrees.emplace(&objectTemplate, std::move(nodes)).first->second;
++}
++
++const LevelRenderer::RestParts& LevelRenderer::restParts(const LevelSources& sources,
++	const world::ObjectTemplate& objectTemplate) const
++{
++	const auto known = m_restParts.find(&objectTemplate);
++	if (known != m_restParts.end()) {
++		return known->second;
++	}
++	RestParts rest;
++	rest.parts.assign(kMaxMeshParts, Mat4 {});
++	collectPartsFlat(sources, objectTemplate, rest.parts, 0, &rest.animated, nullptr);
++	for (const PartNode& node : partTree(sources, objectTemplate)) {
++		rest.lookAt = rest.lookAt || node.lookAt;
++	}
++	return m_restParts.emplace(&objectTemplate, std::move(rest)).first->second;
++}
++
++void LevelRenderer::collectPartsFlat(const LevelSources& sources, const world::ObjectTemplate& objectTemplate,
++	std::vector<Mat4>& parts, uint32_t object, std::vector<AnimatedUVPart>* animated, NodeTickBlend* tick) const
++{
++	const std::vector<PartNode>& nodes = partTree(sources, objectTemplate);
++	m_partLocals.resize(nodes.size());
++	const int flags = object == 0 ? 0 : sources.partsPosed ? sources.partsPosed(object) : 7;
++	const bool posed = (flags & 1) != 0, boned = (flags & 2) != 0;
++	// which nodes partPose may answer for, asked once for the instance's object while its flags stay (a vehicle
++	// has a few among many)
++	std::vector<uint8_t>* moves = tick && sources.partMoves && posed ? &tick->instance.nodeMoves : nullptr;
++	if (moves && (moves->size() != nodes.size() || tick->instance.nodeMovesFlags != flags)) {
++		moves->resize(nodes.size());
++		for (size_t n = 0; n < nodes.size(); ++n) {
++			(*moves)[n] = sources.partMoves(object, nodes[n].pose) ? 1 : 0;
++		}
++		tick->instance.nodeMovesFlags = flags;
++	}
++	for (size_t n = 0; n < nodes.size(); ++n) {
++		const PartNode& p = nodes[n];
++		Mat4 node = p.rest;
++		world::Vec3 offset, rotation;
++		anim::Matrix bone;
++		bool fromBone = false;
++		if (object != 0 && (boned || p.lookAt) && sources.partBone && (fromBone = sources.partBone(object, p.name, bone))) {
++			std::copy(bone.begin(), bone.end(), node.m.begin());
++		}
++		if (!fromBone && posed && (!moves || (*moves)[n]) && sources.partPose && sources.partPose(object, p.pose, offset, rotation)) {
++			if (p.springRotateUV) {
++				rotation = {};
++			}
++			node = objectTransform(offset, rotation) * node;
++		}
++		if (tick) {
++			std::vector<Mat4>& ticked = tick->instance.nodesTicked;
++			std::vector<Mat4>& previous = tick->instance.nodesPrevious;
++			const size_t i = tick->next++;
++			if (i >= ticked.size()) {
++				ticked.resize(i + 1, node);
++				previous.resize(i + 1, node);
++			} else if (tick->blend.ticked) {
++				previous[i] = ticked[i];
++			}
++			ticked[i] = node;
++			if (p.blends) {
++				node = blendTransform(previous[i], ticked[i], tick->blend.alpha);
++			}
++		}
++		const Mat4 local = p.parent < 0 ? node : node * m_partLocals[static_cast<size_t>(p.parent)];
++		m_partLocals[n] = local;
++		if (animated && p.animatedUV) {
++			animated->push_back({&p.animatedUV->settings, local});
++		}
++		if (p.geometryPart > 0) {
++			parts[static_cast<size_t>(p.geometryPart)] = local;
++		}
++	}
++}
++
+ void LevelRenderer::buildTerrain(const LevelSources& sources)
+ {
+ 	const terrain::Heightmap* heightmap = sources.heightmaps.primary();
+@@ -2291,6 +2410,7 @@ void LevelRenderer::syncObjects(TickBlend blend)
+ 		}
+ 	};
+ 	// Move instances with their objects.
++	const Instance* posedFrom = nullptr; // the last instance whose parts were posed this frame
+ 	const world::Object* current = nullptr;
+ 	Mat4 objectWorld;
+ 	bool hiddenInView = false;
+@@ -2392,11 +2512,26 @@ void LevelRenderer::syncObjects(TickBlend blend)
+ 			}
+ 		}
+ 		if (instance.partsTemplate && m_sources->partPose) {
+-			std::fill(instance.parts.begin(), instance.parts.end(), Mat4 {});
+-			m_animatedUVParts.clear();
+-			NodeTickBlend tick {instance, blend};
+-			collectParts(*m_sources, *instance.partsTemplate, Mat4 {}, instance.parts, 0, instance.object,
+-				&m_animatedUVParts, &tick);
++			// [OpenBF2142 port] an object nothing poses: its template's rest parts, made once; another mesh of
++			// the object just posed: the same parts (the walk depends on the object and template only).
++			const RestParts& rest = restParts(*m_sources, *instance.partsTemplate);
++			const bool posed = rest.lookAt || !m_sources->partsPosed || m_sources->partsPosed(instance.object) != 0;
++			if (!posed) {
++				std::fill(instance.parts.begin(), instance.parts.end(), Mat4 {});
++				std::copy_n(rest.parts.begin(), std::min(rest.parts.size(), instance.parts.size()), instance.parts.begin());
++				m_animatedUVParts = rest.animated;
++			} else if (posedFrom && posedFrom->object == instance.object && posedFrom->partsTemplate == instance.partsTemplate
++				&& posedFrom->parts.size() == instance.parts.size()) {
++				instance.parts = posedFrom->parts;
++				m_animatedUVParts = m_posedAnimatedUV;
++			} else {
++				std::fill(instance.parts.begin(), instance.parts.end(), Mat4 {});
++				m_animatedUVParts.clear();
++				NodeTickBlend tick {instance, blend};
++				collectPartsFlat(*m_sources, *instance.partsTemplate, instance.parts, instance.object, &m_animatedUVParts, &tick);
++				posedFrom = &instance;
++				m_posedAnimatedUV = m_animatedUVParts;
++			}
+ 			// The parts' animated UVs (0x0063b9b0, each object update): the
+ 			// distance each moved along its own z axis in the world.
+ 			instance.animatedUV = !m_animatedUVParts.empty();
+@@ -4155,6 +4290,8 @@ void LevelRenderer::build(const LevelSources& sources)
+ 	m_sources = &sources; // the quality levels the loaders read
+ 	m_placedParts.clear();
+ 	m_hadPlaced = false;
++	m_partTrees.clear();
++	m_restParts.clear();
+ 	// texturemanager.customTextureSuffix as the level's Init.con left it: the
+ 	// original swaps the textures at the end of the load (0x1000deb0 ->
+ 	// 0x10018ca0); the rewrite loads the variants as it goes.
+diff --git a/src/Render/LevelRenderer.h b/src/Render/LevelRenderer.h
+index 76e93be..7f7ef53 100644
+--- a/src/Render/LevelRenderer.h
++++ b/src/Render/LevelRenderer.h
+@@ -169,6 +169,11 @@ struct LevelSources {
+ 	// Parts the game moves (wheels, steering): an offset and yaw/pitch/roll
+ 	// before the part's placement in its parent; asked each frame.
+ 	std::function<bool(uint32_t object, const std::string& part, world::Vec3& offset, world::Vec3& rotation)> partPose;
++	// [OpenBF2142 port] Each frame, what can move the object's parts (1 partPose, 2 partBone beyond LookAtObject
++	// parts, 4 a vehicle state; 0: nothing, its template's rest pose); and once per part while those flags stay,
++	// whether partPose may answer for it (`pose`: the name it is asked with). Unset: always ask.
++	std::function<int(uint32_t object)> partsPosed;
++	std::function<bool(uint32_t object, const std::string& pose)> partMoves;
+ 	// A Titan part's look by its template's name: 0 whole, 1 wrecked (its wreck geometry), 2 gone (hidden).
+ 	std::function<int(uint32_t object, const std::string& part)> partLook;
+ 	// Ordinary vehicle armour's wreck look (including its delay/opt-out).
+@@ -533,6 +538,8 @@ private:
+ 		// Each template child's local matrix (in its parent) at the last two
+ 		// ticks, in the order collectParts walks them.
+ 		std::vector<Mat4> nodesTicked, nodesPrevious;
++		std::vector<uint8_t> nodeMoves; // [OpenBF2142 port] partMoves of each node of partTree (posed objects)
++		int nodeMovesFlags = -1;        // the partsPosed flags they were asked under
+ 	};
+ 	// The children's blend while collectParts walks them (0x0043ef30).
+ 	struct NodeTickBlend {
+@@ -638,6 +645,37 @@ private:
+ 	// Whether retail blends a template's nodes between ticks (0x0043dc40), read once.
+ 	bool blendsBetweenTicks(const world::ObjectTemplate& objectTemplate) const;
+ 	mutable std::unordered_map<const world::ObjectTemplate*, bool> m_blendsBetweenTicks;
++	// [OpenBF2142 port] collectParts for an object's every frame from a template's tree flattened once (its
++	// children's templates, places, pose names, geometry parts and looks), visited in collectParts' order: the
++	// recursive walk looked each child's template, settings and looks up by name every frame (a third of a phone's
++	// frame on a 64-player map). Not part of the original game.
++	struct PartNode {
++		const world::ObjectTemplate* objectTemplate = nullptr;
++		int parent = -1;
++		Mat4 rest;
++		std::string name; // the child's name (partBone)
++		std::string pose; // poseName (partPose)
++		bool lookAt = false; // a LookAtObject: partBone answers whatever the object
++		int geometryPart = -1;
++		bool springRotateUV = false;
++		bool blends = false;
++		const AnimatedUVLook* animatedUV = nullptr;
++	};
++	const std::vector<PartNode>& partTree(const LevelSources& sources, const world::ObjectTemplate& objectTemplate) const;
++	void collectPartsFlat(const LevelSources& sources, const world::ObjectTemplate& objectTemplate, std::vector<Mat4>& parts,
++		uint32_t object, std::vector<AnimatedUVPart>* animated, NodeTickBlend* tick) const;
++	mutable std::unordered_map<const world::ObjectTemplate*, std::vector<PartNode>> m_partTrees;
++	mutable std::vector<Mat4> m_partLocals;
++	// A template's parts where nothing moves them (an object the game never poses: buildings, flags, props),
++	// made once; most of a big map's bundled meshes are such.
++	struct RestParts {
++		std::vector<Mat4> parts;
++		std::vector<AnimatedUVPart> animated;
++		bool lookAt = false; // a LookAtObject in the tree: always posed
++	};
++	const RestParts& restParts(const LevelSources& sources, const world::ObjectTemplate& objectTemplate) const;
++	mutable std::unordered_map<const world::ObjectTemplate*, RestParts> m_restParts;
++	std::vector<AnimatedUVPart> m_posedAnimatedUV; // the last posed object's, for its other meshes
+ 	std::vector<AnimatedUVPart> m_animatedUVParts; // syncObjects' scratch
+ 	// Each object's transform at the last two ticks and as drawn (TickBlend.h).
+ 	using ObjectBlend = render::ObjectBlend;

@@ -1,0 +1,75 @@
+name: Bug or device report
+description: Something broke, ran slowly, or you tested OpenBF2142 on a phone. The log answers most questions.
+labels: ["device report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! The game writes everything we need to
+        `Android/data/io.github.sami16kazah.openbf2142/files/openbf2142.log`
+        (the run before is `openbf2142.prev.log`; a crash keeps `openbf2142.crash-<date>-<time>.log`).
+        Copy it with a file manager or over USB and attach it below. It holds no personal data beyond the phone
+        model and the player name you chose.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is this about?
+      options:
+        - It crashed or closed by itself
+        - It froze or stopped responding
+        - Graphics look wrong
+        - Slow or stuttering
+        - Touch controls
+        - Game data import
+        - Online or LAN
+        - It works on my phone (test report)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      description: For example "Samsung Galaxy A25, Android 16".
+    validations:
+      required: true
+  - type: input
+    id: device-line
+    attributes:
+      label: The log's device and GPU lines
+      description: >-
+        Paste the lines that start with `[android] device:` and `gpu:` (they name the SoC, the GPU, its driver and the
+        Vulkan version).
+  - type: input
+    id: build
+    attributes:
+      label: App build
+      description: The first line of the log after "[android] build", or the build shown in the launcher.
+  - type: dropdown
+    id: graphics
+    attributes:
+      label: Graphics setting
+      options:
+        - Very low
+        - Low
+        - Medium
+        - High
+  - type: input
+    id: game
+    attributes:
+      label: Map, mode, size and bots
+      description: For example "Suez Canal, singleplayer, 64, 20 bots".
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you did before
+      description: The steps to get there, and what you expected instead. Screenshots help for graphics problems.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: Drag `openbf2142.log` (and a `openbf2142.crash-*.log` if there is one) here.
+    validations:
+      required: true

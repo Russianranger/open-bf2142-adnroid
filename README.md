@@ -46,7 +46,7 @@ installer with the 1.50 update and the 1.51 patch, or an installed 1.51 game.
 | Main menu, offline local account | ✅ | ✅ about 118 fps (Low) |
 | Singleplayer with bots, 16 players | ✅ | ✅ |
 | Singleplayer 32 / 64, "16-player bot area" mode | ✅ | ✅ 30–50 fps with 20 bots (Low) |
-| Singleplayer 32 / 64, "real 32/64 map" mode | ✅ | ⚠️ froze at the spawn screen; fixed, not yet confirmed on the phone |
+| Singleplayer 32 / 64, "real 32/64 map" mode | ✅ | ✅ Suez Canal 64 with 20 bots, about 30 fps (Low), before the frame-time work below |
 | Sound (OpenAL Soft), Python game modes | ✅ | ✅ |
 | Touch controls, menus, comm roses | — | 🔧 being tuned from phone reports |
 | Co-op, Titan mode | ✅ (rewrite) | ❔ not tried on the phone |
@@ -109,7 +109,7 @@ On a PC you can make the same game folder:
 | --- | --- |
 | Game | the game or mod: every folder in the game's `mods` that has a `mod.desc` |
 | Bots | number of bots (0–63), bot skill; how 32 and 64-player maps are played (see [Map sizes and bots](#map-sizes-and-bots)); all weapons and unlocks (off: the kits' own weapons) |
-| Graphics | Low / Medium / High: texture size, the game's quality presets, view distance, bloom, drawing resolution. Also the drawing resolution on its own (0 = the preset's) |
+| Graphics | Very low / Low / Medium / High: texture size, the game's quality presets, view distance, bloom, drawing resolution (Very low: an eighth of the texture memory, the game's lowest settings, 40 % resolution, for older phones). Also the drawing resolution on its own (0 = the preset's), and a frame rate limit: 30, 45, 60 (default) or off |
 | Touch controls | shown / auto / hidden; look and zoomed-look speed; turret and flight stick speeds; pedals for land vehicles, jets and gunships; tilt steering and lean; AIM mode; weapon tap; EXIT hold; shortest key press; button size and visibility; a left FIRE button in gunner and passenger seats; reset EDIT HUD |
 | Multiplayer | online play: Off (offline and LAN), NovGames, or OpenSpy; the local player name |
 | Play | starts the game |
@@ -188,9 +188,15 @@ All logs are in `Android/data/io.github.sami16kazah.openbf2142/files/`:
 | `openbf2142.crash-<date>-<time>.log` | a run that crashed or that Android ended |
 | `import.log` | the game data import |
 
+To report a bug or a test on your phone, use the
+[Bug or device report](https://github.com/sami16kazah/open-bf2142-adnroid/issues/new?template=device-report.yml)
+form and attach `openbf2142.log`. If the last game crashed, could not open the GPU or stopped drawing, the
+launcher says so at the top.
+
 What to look for in them:
 - **First lines:** the build, the phone, free memory, the launcher's settings, and how the previous run ended
   (`ApplicationExitInfo`; "LOW MEMORY" means Android ended the game).
+- **`[android] device:` and `gpu:`:** the SoC, CPU ABI, Vulkan version, GPU name and driver.
 - **`[load]`:** the loading's progress, time and memory.
 - **`frame-stats`:** the frame rate and where the time goes, every 10 s.
 - **`[watchdog]`:** the game thread's stack, written when no frame has been drawn for 15 s while the game is on screen.
@@ -293,18 +299,34 @@ can be called fully ported, these are still open, most important first.
      (for example with Recast), plus strategic areas for every control point.
    - Until then the launcher offers the two modes above.
    - Where few points connect (Verdun 64), many bots wait for a free spawn point.
-2. **Confirm the "real 32/64 map" fix on the phone.** The freeze at the spawn screen (one team without spawn
-   points) is fixed and tested on the PC only.
+2. **More phones.** Only the Galaxy A25 (Exynos 1280, Mali-G68) has been tested. Adreno (Snapdragon),
+   PowerVR, Xclipse and other Mali drivers each have their own Vulkan quirks, and the logs from those phones are
+   what will show them (the log names the SoC, GPU, driver and Vulkan version; see the issue form).
+   - Only arm64 is built. An x86_64 build (emulators, Chromebooks) is possible: CPython ships an official
+     x86_64 Android build too. 32-bit ARM is not planned: there is no official CPython for it, and 2.4 GB of
+     game data in a 32-bit address space is too tight.
+   - Phones without a Vulkan driver cannot run it. SDL's GPU API has no OpenGL ES backend; the launcher warns
+     when Android reports no Vulkan.
 3. **Touch-control tuning from real play.**
    - Steering tanks and walkers, and the turret stick speed.
    - The comm roses (SPOT / ORDERS) on the phone.
    - Titan-specific controls: the Titan's guns, drop pods, the commander's screen.
    - Menus where BF2142's small buttons are hard to hit.
-4. **Performance.** On the A25 at Low with 20 bots the game runs at 30–50 fps, and bots and physics take 5–13
-   ms a frame. Still to do:
+4. **Performance.** On the A25 at Low with 20 bots on a 64-player map the game ran at about 30 fps, held back
+   by the CPU, not the GPU. Per frame, posing the objects for drawing took about 15 ms and bots and physics
+   about 10 ms. Done so far:
+   - posing for drawing cut by about 45 % (5.3 → 2.9 ms on a PC);
+   - the CPU texture decode spread over four cores;
+   - a frame rate limit;
+   - a Very low preset.
+
+   Still to do:
+   - the bots' and physics' time;
    - Medium and High are untested on the phone;
    - transcoding textures to ASTC or ETC2 instead of decoding to RGBA8 would cut memory and loading time;
-   - a dynamic resolution or a frame cap would smooth out busy fights.
+   - loading what new soldiers, weapons and vehicles show before the round instead of when they first appear
+     (the remaining hitches);
+   - a dynamic resolution for busy fights.
 5. **Movies.** The intro and loading movies are Bink. On the PC they play through FFmpeg; the APK is built
    without it (`BF2142_MOVIES=OFF`). Adding them needs an FFmpeg (or Bink-only) build for Android.
 6. **Voice chat on Android.** The rewrite has BF2142's voice chat (Speex, push-to-talk). It still needs

@@ -84,6 +84,7 @@ public class GameActivity extends SDLActivity {
             // the size the frame is drawn at before it is scaled to the screen
             Os.setenv("BF2142_TEXTURE_SKIP", Integer.toString(Graphics.textureSkip(settings.graphics)), true);
             Os.setenv("BF2142_RENDER_SCALE", Graphics.renderScale(settings.graphics, settings.renderScale), true);
+            Os.setenv("BF2142_FPS_CAP", Integer.toString(settings.fpsCap), true);
             // online play: the account service (the engine's own default is OpenSpy)
             Os.setenv("BF2142_ONLINE_PROVIDER", settings.online == Settings.ONLINE_NOVGAMES ? "novgames" : "openspy", true);
             // the launcher's "All weapons and unlocks" (the engine gives every human all unlocks unless 0)
@@ -138,6 +139,8 @@ public class GameActivity extends SDLActivity {
                     + ", " + android.os.Build.MODEL + ", RAM " + (mem.totalMem >> 20) + " MB (" + (mem.availMem >> 20)
                     + " MB free), graphics " + Graphics.NAMES[s.graphics] + ", bots " + s.bots + " skill " + s.botSkill
                     + "%, mod " + SetupActivity.mod(SetupActivity.gameDir(this)) + ", online " + Settings.ONLINE_NAMES[s.online]);
+            nativeLog("[android] device: " + SetupActivity.deviceSummary(this) + ", frame limit "
+                    + (s.fpsCap > 0 ? s.fpsCap + " fps" : "off"));
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 List<android.app.ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(null, 0, 1);
                 if (!exits.isEmpty()) {

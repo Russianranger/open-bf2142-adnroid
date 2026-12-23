@@ -75,6 +75,26 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   Viewer.cpp's pointer reason "comm-rose"); the SPOT / ORDERS finger steers BF2142's rose pointer in screen
   pixels (ROSE_GAIN 2.2) and the entry is sent when Q / T goes up (no click: it would send twice). Vehicle
   pitch, roll and height are published for the tilt mode and altitude hold.
+- Frame time (the A25's log on Suez Canal 64 with 20 bots: about 30 fps, CPU-bound, 15 ms of each frame in the
+  renderer's `syncObjects`, 10 in the game's ticks, 0.1 waiting for the GPU). On a PC `syncObjects` took 5.3 ms,
+  nearly all of it posing the parts of bundled meshes. The work now done there:
+  - each template's part tree is flattened once (PartNode: child template, place, pose name, geometry part,
+    looks), instead of looking children, settings and looks up by name every frame;
+  - an object nothing can pose (`GameWorld::mayPoseParts`: no vehicle, Titan, pod, silo or bones) takes its
+    template's rest parts, made once;
+  - for a posed object, `partPose` is asked only for the parts whose names its seats, wheels and parts carry
+    (`partMayMove`, per instance, redone when the object's flags change); `partBone` only when the object is
+    bone-posed or the part is a LookAtObject;
+  - `findBody` keeps an index (checked on every hit), which `vehicle()`, `partPose` and `partBone` use.
+
+  The result is 2.9 ms on the PC, with identical part matrices (a check that ran the old walk beside the new one
+  over 440,000 poses, worst difference 0).
+- `BF2142_FPS_CAP`: the frame loop waits out the rest of each frame (the launcher's limit: 60 by default, which
+  keeps a 120 Hz screen from drawing menus at 120 fps). The BC decode splits textures of 256 x 256 and up by
+  block rows over up to four threads (output identical).
+- The log names the GPU, its driver and the ASTC support (`SDL_GetGPUDeviceProperties`), and the SoC, ABI and
+  Vulkan version (`[android] device:`). The launcher warns when Android reports no Vulkan, and shows the last
+  run's crash, GPU error or watchdog line.
 - `BF2142_BOTS` / `BF2142_BOT_SKILL`: the launcher's bots for every game the menu starts (the singleplayer page
   sets 16 itself). `BF2142_SETTINGS_DEFAULTS`: the launcher's graphics as the defaults of a profile made in game.
 - The Android keyboard: SDL shows it whenever text input starts, and the engine starts text input whenever a
