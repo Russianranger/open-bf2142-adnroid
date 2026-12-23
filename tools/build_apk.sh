@@ -53,10 +53,6 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
     cp "$lib" $S/; $STRIP --strip-unneeded -o $L/$(basename "$lib") "$lib"
   done
   ls -la $L
-  # 0x4000: the library loads with 16 KB pages too
-  for lib in $L/*.so; do
-    echo "$(basename $lib): $($ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -lW $lib | grep LOAD | awk "{print \$NF}" | sort -u | tr "\n" " ")"
-  done > /w/out/android/page-sizes.txt; cat /w/out/android/page-sizes.txt
   # assets: the engine console tables, and the Python standard library (unpacked by the app at its first start)
   AS=/w/out/android/assets; rm -rf $AS; mkdir -p $AS/engine
   cp -r /w/engine/symbols $AS/engine/
@@ -64,6 +60,7 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
   cp /w/out/android/licenses.txt $AS/
   gradle -p /w/android assembleRelease --no-daemon -q -PbuildName="$BUILD_NAME" -PbuildCode="$BUILD_CODE" 2>&1 | grep -v "^$" | tail -20
   cp /w/android/app/build/outputs/apk/release/app-release.apk /w/out/android/OpenBF2142.apk
-  $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs /w/out/android/OpenBF2142.apk | grep -E "DN|SHA-256"'
+  /w/tools/check_apk.sh /w/out/android/OpenBF2142.apk > /w/out/android/apk-check.txt || { cat /w/out/android/apk-check.txt; exit 1; }
+  cat /w/out/android/apk-check.txt'
 [ "${1:-}" = native ] && exit 0
 ls -la out/android/OpenBF2142.apk

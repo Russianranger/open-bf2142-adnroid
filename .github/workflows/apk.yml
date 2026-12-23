@@ -87,6 +87,8 @@ jobs:
             echo "::error::Publishing needs the secret SIGNING_KEY (Settings > Secrets and variables > Actions), or later versions would not install over this one"
             exit 1
           else
+            "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$store" -storetype PKCS12 -alias androiddebugkey -storepass android \
+              -keyalg RSA -keysize 3072 -validity 18250 -dname "CN=Throw-away key of a test build"
             echo "::notice::No SIGNING_KEY secret: this APK has a throw-away key. To install a build signed with another one over it, the app has to be removed first, with its game files"
           fi
 
@@ -128,8 +130,7 @@ jobs:
             echo
             echo "\`$(cat release/SHA256SUMS.txt)\`, $(du -h out/android/OpenBF2142.apk | cut -f1)"
             echo
-            echo "Memory page sizes the libraries load with (0x4000: 4 KB and 16 KB phones):"
-            sed 's/^/- /' out/android/page-sizes.txt
+            sed 's/^/- /' out/android/apk-check.txt
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the APK

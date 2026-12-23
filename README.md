@@ -307,6 +307,7 @@ What to look for in them:
     Android SDK and NDK r27;
   - `build_linux.sh`: the PC test build;
   - `build_import_tool.sh`: the PC import tool;
+  - `check_apk.sh`: looks into the finished APK (the build runs it): every part, page sizes, signature;
   - `check_content.py`: compares a game folder with DICE's fingerprints;
   - `map_sizes.py`: the launcher's map size edit, for a PC game folder;
   - `fetch_deps.sh`: pinned third-party sources, checked by SHA-256.
