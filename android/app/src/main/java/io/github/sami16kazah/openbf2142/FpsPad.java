@@ -557,8 +557,10 @@ public class FpsPad extends View {
         boolean screen = (hudMode > 0 || (hudMode == 0 && scoreLatched)) && !isRose(hudMode);
         int target = !inGame ? MODE_MENU : screen ? MODE_HUD : MODE_PLAY;
         if (target != mode) {
-            // menus and HUD screens release everything; play starts fresh
-            releaseAll(false);
+            // menus and HUD screens release everything; play starts fresh. The scoreboard SCORE opened stays:
+            // BF2142 frees the pointer over it, which made this a HUD screen and let go of the Tab holding it.
+            boolean keepScore = scoreLatched && target == MODE_HUD;
+            releaseAll(false, keepScore);
             mode = target;
             sit = 0;
             pendingSit = 0;
@@ -965,6 +967,11 @@ public class FpsPad extends View {
     /** Every finger, latch, lock and wish lets go. hard: the keys go up at once (the window lost focus),
      *  otherwise each after its minimum hold. */
     private void releaseAll(boolean hard) {
+        releaseAll(hard, false);
+    }
+
+    /** keepScore: SCORE's Tab stays held and latched (a scoreboard that turned into a HUD screen). */
+    private void releaseAll(boolean hard, boolean keepScore) {
         tracks.clear();
         stick = null;
         fanTrack = null;
@@ -975,7 +982,7 @@ public class FpsPad extends View {
         hudTrack = null;
         rclickArmed = false;
         drawerOpen = false;
-        scoreLatched = false;
+        if (!keepScore) scoreLatched = false;
         crouchLatch = false;
         lock = LOCK_NONE;
         roseWaitKey = 0;
@@ -993,6 +1000,10 @@ public class FpsPad extends View {
         cancelSmart();
         for (int i = 0; i < keyList.size(); i++) {
             Key k = keyList.get(i);
+            if (keepScore && k.code == TAB && (k.owners & OWN_SCORE) != 0) {
+                k.owners = OWN_SCORE;                    // the scoreboard's own hold, nothing else
+                continue;
+            }
             k.owners = 0;
             k.fresh = 0;                                 // a re-press would come back down with no finger to lift it
             k.queued = false;
@@ -1728,6 +1739,7 @@ public class FpsPad extends View {
         if (mode == MODE_HUD) {
             Btn b = hit(x, y);
             if (b != null) buttonDown(t, b);
+            else if (scoreLatched) scoreUp();            // the touch that ends SCORE is eaten, as in play
             else if (hudTrack == null && hudBtn == 0) hudPointDown(t);   // one pointer at a time
             return;
         }
