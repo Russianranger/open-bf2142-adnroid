@@ -37,7 +37,7 @@ public class SetupActivity extends Activity {
     private static final int ACCENT = Color.rgb(63, 167, 200);
     private static final int BACKGROUND = Color.rgb(16, 22, 26);
     private TextView status;
-    private Button pick;
+    private Button pick, back;
     private File game;
 
     static File gameDir(Activity a) {
@@ -111,6 +111,11 @@ public class SetupActivity extends Activity {
         pick.setText("Choose Battlefield 2142 folder");
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
         root.addView(pick);
+        back = new Button(this);
+        back.setText("Back (keep the game files as they are)");
+        back.setOnClickListener(v -> launcher());
+        back.setVisibility(hasGame(game) ? android.view.View.VISIBLE : android.view.View.GONE);
+        root.addView(back);
         show(root);
     }
 
@@ -124,8 +129,10 @@ public class SetupActivity extends Activity {
             return;
         }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
+        if (pick == null) importScreen();                // the app was restarted behind the folder picker
         final Uri tree = data.getData();
         pick.setEnabled(false);
+        back.setEnabled(false);
         status.setText("Looking at the folder...");
         new Thread(() -> runImport(tree)).start();
     }
@@ -189,9 +196,11 @@ public class SetupActivity extends Activity {
                 }
             };
             if (!game.isDirectory() && !game.mkdirs()) throw new Exception("cannot create " + game);
-            mark.mkdirs();
+            // the mark (no game until the import is done) comes only once there is something to import: a wrong
+            // folder leaves the game that is there alone
             String installed = imp.findInstalled(imp.root(), 0);
             if (installed != null) {
+                mark.mkdirs();
                 imp.fromInstalled(installed, game, listener);
                 ok = true;
                 result = "Copied.";
@@ -201,6 +210,7 @@ public class SetupActivity extends Activity {
                     result = "That folder holds neither the Battlefield 2142 installer (Setup with data1.hdr) nor an "
                             + "installed game (mods and python). Please choose another folder.";
                 } else {
+                    mark.mkdirs();
                     int r = imp.fromInstaller(files, game, Settings.load(this).movies, listener);
                     ok = r == GameImport.OK;
                     result = r == GameImport.OK ? "Unpacked."
@@ -222,6 +232,8 @@ public class SetupActivity extends Activity {
                 launcher();
             } else {
                 pick.setEnabled(true);
+                back.setEnabled(true);
+                back.setVisibility(hasGame(game) ? android.view.View.VISIBLE : android.view.View.GONE);
                 status.setText(text);
             }
         });
@@ -489,10 +501,7 @@ public class SetupActivity extends Activity {
 
         Button again = new Button(this);
         again.setText("Import the game files again");
-        again.setOnClickListener(v -> {
-            new File(game, ".importing").mkdirs();   // hasGame() is false until a new import completes
-            recreate();
-        });
+        again.setOnClickListener(v -> importScreen());
         root.addView(again);
         show(root);
     }
