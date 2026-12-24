@@ -5,13 +5,14 @@
 #   out/android/python     CPython's official Android build (libpython3.14.so, the standard library)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ENGINE="$(command -v podman || command -v docker)"
+ENGINE="${CONTAINER_ENGINE:-$(command -v podman || command -v docker)}"
 tools/fetch_deps.sh android
 "$ENGINE" build -q -t bf2142-android-build -f tools/android/Containerfile tools/android > /dev/null
 mkdir -p out/android/src
 for a in SDL3-3.4.20 openal-soft-1.24.3 glslang-16.2.0 SPIRV-Cross-vulkan-sdk-1.4.335.0; do
     [ -d "out/android/src/$a" ] || tar -xzf "deps/$a.tar.gz" -C out/android/src
 done
+[ -d out/android/src/speex-Speex-1.2.1 ] || tar -xzf deps/speex-1.2.1.tar.gz -C out/android/src
 if [ ! -f out/android/python/prefix/lib/libpython3.14.so ]; then
     rm -rf out/android/python && mkdir -p out/android/python
     tar -xzf deps/python-3.14.2-aarch64-linux-android.tar.gz -C out/android/python ./prefix
@@ -20,7 +21,9 @@ fi
   set -e
   J=$(nproc); API=28
   TC=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
-  A="-G Ninja -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release"
+  # FLEXIBLE_PAGE_SIZES: libraries that also load on phones with 16 KB memory pages (Android 15 and newer)
+  A="-G Ninja -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release \
+     -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
   H=/w/out/android/host; P=/w/out/android/prefix; B=/w/out/android/build; S=/w/out/android/src
   mkdir -p $H $P $B
   if [ ! -x $H/bin/glslangValidator ]; then echo "== glslang (host)"

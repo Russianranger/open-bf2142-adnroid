@@ -37,7 +37,7 @@ public class SetupActivity extends Activity {
     private static final int ACCENT = Color.rgb(63, 167, 200);
     private static final int BACKGROUND = Color.rgb(16, 22, 26);
     private TextView status;
-    private Button pick;
+    private Button pick, back;
     private File game;
 
     static File gameDir(Activity a) {
@@ -111,6 +111,11 @@ public class SetupActivity extends Activity {
         pick.setText("Choose Battlefield 2142 folder");
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
         root.addView(pick);
+        back = new Button(this);
+        back.setText("Back (keep the game files as they are)");
+        back.setOnClickListener(v -> launcher());
+        back.setVisibility(hasGame(game) ? android.view.View.VISIBLE : android.view.View.GONE);
+        root.addView(back);
         show(root);
     }
 
@@ -124,8 +129,10 @@ public class SetupActivity extends Activity {
             return;
         }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
+        if (pick == null) importScreen();                // the app was restarted behind the folder picker
         final Uri tree = data.getData();
         pick.setEnabled(false);
+        back.setEnabled(false);
         status.setText("Looking at the folder...");
         new Thread(() -> runImport(tree)).start();
     }
@@ -189,9 +196,11 @@ public class SetupActivity extends Activity {
                 }
             };
             if (!game.isDirectory() && !game.mkdirs()) throw new Exception("cannot create " + game);
-            mark.mkdirs();
+            // the mark (no game until the import is done) comes only once there is something to import: a wrong
+            // folder leaves the game that is there alone
             String installed = imp.findInstalled(imp.root(), 0);
             if (installed != null) {
+                mark.mkdirs();
                 imp.fromInstalled(installed, game, listener);
                 ok = true;
                 result = "Copied.";
@@ -201,6 +210,7 @@ public class SetupActivity extends Activity {
                     result = "That folder holds neither the Battlefield 2142 installer (Setup with data1.hdr) nor an "
                             + "installed game (mods and python). Please choose another folder.";
                 } else {
+                    mark.mkdirs();
                     int r = imp.fromInstaller(files, game, Settings.load(this).movies, listener);
                     ok = r == GameImport.OK;
                     result = r == GameImport.OK ? "Unpacked."
@@ -222,6 +232,8 @@ public class SetupActivity extends Activity {
                 launcher();
             } else {
                 pick.setEnabled(true);
+                back.setEnabled(true);
+                back.setVisibility(hasGame(game) ? android.view.View.VISIBLE : android.view.View.GONE);
                 status.setText(text);
             }
         });
@@ -309,13 +321,6 @@ public class SetupActivity extends Activity {
                 + "addresses).");
         choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used; a touch shows them)",
                 new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
-        TextView padHelp = new TextView(this);
-        padHelp.setTextColor(Color.LTGRAY);
-        padHelp.setText("Gamepad: left stick move (click: sprint), right stick look or aim, RT fire, LT aim, A jump, "
-                + "B crouch, X reload, Y enter/exit, LB radio (hold, aim, RT to send), RB next weapon, right stick "
-                + "click camera, d-pad prone / pick up kit / squad orders / map, Start menu, Select score. A mouse and "
-                + "a keyboard work as on a PC.");
-        root.addView(padHelp);
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
         slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
         choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
@@ -367,6 +372,43 @@ public class SetupActivity extends Activity {
         });
         root.addView(resetLayout);
 
+        heading(root, "Controller");
+        note(root, "Left stick: move, steer, climb (a part push is slower). Right stick: look, aim, fly. In menus and on "
+                + "the spawn screen the left stick moves a pointer: A clicks, B goes back, X is Enter, Y opens the "
+                + "keyboard (a right click on the spawn and commander screens) and the right stick scrolls. MORE: the "
+                + "d-pad or the left stick picks, A chooses: seats, weapon slots, chat, yes and no, the commander "
+                + "screen. A mouse and a keyboard work as on a PC.");
+        final TextView padHelp = new TextView(this);
+        padHelp.setTextColor(Color.LTGRAY);
+        padHelp.setText(touch.pad.describe());
+        root.addView(padHelp);
+        final Runnable padChanged = () -> {
+            padHelp.setText(touch.pad.describe());
+            touch.save(this);                            // a changed button is kept without pressing Play
+        };
+        Button padFoot = new Button(this);
+        padFoot.setText("Change the buttons on foot");
+        padFoot.setOnClickListener(v -> padButtons(touch.pad, false, padChanged));
+        root.addView(padFoot);
+        Button padVehicle = new Button(this);
+        padVehicle.setText("Change the buttons in vehicles");
+        padVehicle.setOnClickListener(v -> padButtons(touch.pad, true, padChanged));
+        root.addView(padVehicle);
+        Button padReset = new Button(this);
+        padReset.setText("Reset the controller's buttons");
+        padReset.setOnClickListener(v -> {
+            touch.pad.reset();
+            padChanged.run();
+            Toast.makeText(this, "The controller's buttons are back to the defaults.", Toast.LENGTH_LONG).show();
+        });
+        root.addView(padReset);
+        slider(root, "Right stick look speed on foot (%; turrets and aircraft use the stick speeds above)", 25, 300,
+                touch.padLook, v -> touch.padLook = v);
+        slider(root, "Stick dead zone (%; raise it if you move or turn without touching the sticks)", 5, 40,
+                touch.padDead, v -> touch.padDead = v);
+        final CheckBox padAimHold = check(root, "Aim only while the aim button is held (off: a press zooms in, the next one out)", touch.padAimHold);
+        final CheckBox padInvertY = check(root, "Right stick: push up to look down (aircraft follow the flight stick setting above)", touch.padInvertY);
+
         heading(root, "Multiplayer");
         note(root, "LAN games: Multiplayer in the game's menu; phones and PCs on the same Wi-Fi find each other (UDP "
                 + "query port 29900). Players need the same game files and app version.");
@@ -405,6 +447,8 @@ public class SetupActivity extends Activity {
             touch.haptics = haptics.isChecked();
             touch.invertFlight = invertFlight.isChecked();
             touch.heliTilt = heliTilt.isChecked();
+            touch.padAimHold = padAimHold.isChecked();
+            touch.padInvertY = padInvertY.isChecked();
             touch.save(this);
             settings.allUnlocks = unlocks.isChecked();
             String typed = nameField.getText().toString().trim();
@@ -457,12 +501,36 @@ public class SetupActivity extends Activity {
 
         Button again = new Button(this);
         again.setText("Import the game files again");
-        again.setOnClickListener(v -> {
-            new File(game, ".importing").mkdirs();   // hasGame() is false until a new import completes
-            recreate();
-        });
+        again.setOnClickListener(v -> importScreen());
         root.addView(again);
         show(root);
+    }
+
+    /** The controller's buttons and what they do; a tap on one asks what it should do instead. */
+    private void padButtons(PadMap map, boolean inVehicle, Runnable changed) {
+        String[] rows = new String[PadMap.BUTTONS];
+        for (int b = 0; b < rows.length; b++) rows[b] = PadMap.name(b) + ": " + map.action(b, inVehicle).label;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(inVehicle ? "Buttons in vehicles" : "Buttons on foot")
+                .setItems(rows, (d, b) -> padAction(map, inVehicle, b, changed))
+                .setNegativeButton("Done", null)
+                .show();
+    }
+
+    private void padAction(PadMap map, boolean inVehicle, int button, Runnable changed) {
+        final List<PadMap.Action> actions = PadMap.choices(inVehicle);
+        String[] rows = new String[actions.size()];
+        for (int i = 0; i < rows.length; i++) rows[i] = actions.get(i).label;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(PadMap.name(button) + (inVehicle ? " in vehicles" : " on foot"))
+                .setSingleChoiceItems(rows, actions.indexOf(map.action(button, inVehicle)), (d, i) -> {
+                    map.set(button, inVehicle, actions.get(i));
+                    changed.run();
+                    d.dismiss();
+                    padButtons(map, inVehicle, changed);
+                })
+                .setNegativeButton("Cancel", (d, which) -> padButtons(map, inVehicle, changed))
+                .show();
     }
 
     // ---- the runtime the game needs besides the game data --------------------------------------------

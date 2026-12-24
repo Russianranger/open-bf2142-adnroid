@@ -1,0 +1,200 @@
+diff --git a/src/Main/AndroidState.cpp b/src/Main/AndroidState.cpp
+index 43d19d67..33317753 100644
+--- a/src/Main/AndroidState.cpp
++++ b/src/Main/AndroidState.cpp
+@@ -9,6 +9,8 @@ std::atomic<int> g_states[8];
+ std::atomic<bool> g_rose {false};
+ std::atomic<unsigned> g_beats {0};
+ std::atomic<bool> g_round {false}, g_pointerScreen {false};
++std::atomic<bool> g_question {false};
++std::atomic<float> g_padForward {0.0f}, g_padRight {0.0f};
+ } // namespace
+ 
+ namespace dice::hfe::android {
+@@ -29,6 +31,21 @@ void publishRound(bool round, bool pointerScreen)
+ 	g_pointerScreen.store(pointerScreen, std::memory_order_relaxed);
+ }
+ 
++void publishQuestion(bool waiting)
++{
++	g_question.store(waiting, std::memory_order_relaxed);
++}
++
++float padForward()
++{
++	return g_padForward.load(std::memory_order_relaxed);
++}
++
++float padRight()
++{
++	return g_padRight.load(std::memory_order_relaxed);
++}
++
+ void publishState(int index, int value)
+ {
+ 	if (index >= 0 && index < 8) {
+@@ -43,11 +60,16 @@ extern "C" void bf2142AndroidPlayerStates(int* out, int count)
+ 	for (int i = 0; i < count && i < 8; ++i) {
+ 		out[i] = g_states[i].load(std::memory_order_relaxed);
+ 	}
++	if (count > 3 && g_question.load(std::memory_order_relaxed)) {
++		out[3] |= 1 << 10;
++	}
+ 	// an open comm rose is HUD mode 3 for the touch controls (BF2's rose modes, which they steer)
+ 	if (count > 7 && g_rose.load(std::memory_order_relaxed)) {
+ 		out[7] = 3 + 1;
+-	} else if (count > 7 && g_pointerScreen.load(std::memory_order_relaxed) && out[7] <= 1) {
+-		out[7] = 10 + 1; // a pointer up in the round with no screen of its own published: a clickable HUD screen
++	} else if (count > 7 && g_pointerScreen.load(std::memory_order_relaxed) && (out[7] <= 1 || out[7] == 10 || out[7] == 41)) {
++		// a pointer up in the round with no screen of its own published, or with the scoreboard over it (dead, the end
++		// of the round): a clickable HUD screen
++		out[7] = 10 + 1;
+ 	}
+ }
+ 
+@@ -65,3 +87,9 @@ extern "C" int bf2142AndroidInRound()
+ {
+ 	return g_round.load(std::memory_order_relaxed) ? 1 : 0;
+ }
++
++extern "C" void bf2142AndroidPadStick(float forward, float right)
++{
++	g_padForward.store(forward, std::memory_order_relaxed);
++	g_padRight.store(right, std::memory_order_relaxed);
++}
+diff --git a/src/Main/AndroidState.h b/src/Main/AndroidState.h
+index 97bae645..94a41deb 100644
+--- a/src/Main/AndroidState.h
++++ b/src/Main/AndroidState.h
+@@ -14,6 +14,11 @@ void heartbeat();
+ // In a round (a level played, no game menu up), and whether a pointer is up there (the spawn screen, maps,
+ // screens): the touch controls stay in play then and treat the pointer as a HUD screen (Viewer.cpp).
+ void publishRound(bool round, bool pointerScreen);
++// A question waits for a yes or no (an invite, an order, a vote; HudQuestions): the touch controls show YES and NO.
++void publishQuestion(bool waiting);
++// A gamepad's left stick (FpsPad.java): forward and right, -1..1, past its dead zone; 0 at rest and outside play.
++float padForward();
++float padRight();
+ 
+ } // namespace dice::hfe::android
+ 
+@@ -22,3 +27,5 @@ extern "C" void bf2142AndroidPlayerStates(int* out, int count);
+ extern "C" int bf2142AndroidRoseOpen();
+ extern "C" unsigned bf2142AndroidHeartbeats();
+ extern "C" int bf2142AndroidInRound();
++// Written by it: a gamepad's left stick.
++extern "C" void bf2142AndroidPadStick(float forward, float right);
+diff --git a/src/Main/Viewer.cpp b/src/Main/Viewer.cpp
+index 69acbe2b..5cb8fd68 100644
+--- a/src/Main/Viewer.cpp
++++ b/src/Main/Viewer.cpp
+@@ -276,6 +276,22 @@ void applyCameraOption(render::Camera& camera, const std::string& text)
+ 	camera.pitch = v[4] * kDegrees;
+ }
+ 
++#if defined(__ANDROID__)
++// [Android port] A gamepad's left stick (FpsPad.java) beside the keys: whichever pushes further. The game takes these
++// inputs as axes (SoldierControl's shaped throttle, a vehicle's PIThrottle and PIYaw), so a part push walks, steers
++// or climbs in part.
++void addPadStick(ViewerOptions::PlayerInput& input)
++{
++	const float forward = android::padForward(), right = android::padRight();
++	if (std::fabs(forward) > std::fabs(input.throttle)) {
++		input.throttle = forward;
++	}
++	if (std::fabs(right) > std::fabs(input.strafe)) {
++		input.strafe = right;
++	}
++}
++#endif
++
+ // The control maps' key names (IDKey_...) to SDL's.
+ SDL_Scancode scancodeFor(const std::string& name)
+ {
+@@ -841,6 +857,9 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+ 				ViewerOptions::PlayerInput input;
+ 				input.throttle = c.value(map, "c_PIThrottle", down);
+ 				input.strafe = c.value(map, "c_PIYaw", down);
++#if defined(__ANDROID__)
++				addPadStick(input);
++#endif
+ 				input.sprint = c.pressed(map, "c_PISprint", down);
+ 				if (driving) {
+ 					input.pitch = c.value(map, "c_PIPitch", down);
+@@ -922,6 +941,9 @@ int interactive(const render::LevelSources& sources, const ViewerOptions& option
+ 				ViewerOptions::PlayerInput input;
+ 				input.throttle = pressed(SDL_SCANCODE_W) - pressed(SDL_SCANCODE_S);
+ 				input.strafe = pressed(SDL_SCANCODE_D) - pressed(SDL_SCANCODE_A);
++#if defined(__ANDROID__)
++				addPadStick(input);
++#endif
+ 				input.sprint = keys[SDL_SCANCODE_LSHIFT];
+ 				input.turnDegrees = turn;
+ 				input.aimPitchDegrees = pitch * 57.29578f;
+diff --git a/src/Main/main.cpp b/src/Main/main.cpp
+index 0e138aae..7089426e 100644
+--- a/src/Main/main.cpp
++++ b/src/Main/main.cpp
+@@ -1736,12 +1736,14 @@ void updateFlares(hud::HudManager& hud, const host::HudWorld& world, const world
+ // 1 weapon:  bit 0 a weapon; 1 right mouse zooms; 2 zoomed; 3 R would reload; 4 reloading; 6 magazine
+ //            weapon; 8-15 rounds in the magazine (255 none); 24-27 the slot in hand.
+ // 2 seats:   bits 0-7 seat exists; 8-15 seat taken; 16-31 a counter of HUD updates (the frame rate).
+-// 3 context: bits 1-9 an item in slot 1..9; 11 commander; 12 squad leader; 13 in a squad; 14-15 pose
+-//            (0 stand, 1 crouch, 2 prone, 3 swim); 16-19 the vehicle's kind (0 tank or walker, 1 APC,
+-//            2 gunship or transport, 3 light vehicle, 4 jet, 5 anti-air, 6 boat, 15 none).
++// 3 context: bits 1-9 an item in slot 1..9; 10 a question waits for yes or no (publishQuestion); 11 commander;
++//            12 squad leader; 13 in a squad; 14-15 pose (0 stand, 1 crouch, 2 prone, 3 swim); 16-19 the vehicle's
++//            kind (0 tank or walker, 1 APC, 2 gunship or transport, 3 light vehicle, 4 jet, 5 anti-air, 6 boat,
++//            15 none); 22 the sprint key speeds up the vehicle we drive (a light vehicle's boost, a walker's run).
+ // 4 attitude: 0x80008000 (none). 5 height: INT_MIN (none).
+-// 6 control map: 0 infantry, 1 land, 2 air, 3 helicopter, 4 sea. 7 HUD mode + 1 (0: none; 2 deployment
+-//            screen, 16 commander screen, 10 the big map or the scoreboard).
++// 6 control map: 0 infantry, 1 land, 2 air, 3 helicopter, 4 sea, by the vehicle, whatever the seat (as
++//            ControlMaps::playerMapFor). 7 HUD mode + 1 (0: none; 2 deployment screen, 16 commander screen,
++//            10 the scoreboard, 41 the big map; the last two leave the mouse with the game).
+ void publishAndroidState(const host::HudWorld& world, const game::GameWorld& round, const world::Object* vehicle,
+ 	const std::vector<game::GameWorld::SeatLayout>& seats, bool scoreboard, bool commanderScreen)
+ {
+@@ -1776,7 +1778,14 @@ void publishAndroidState(const host::HudWorld& world, const game::GameWorld& rou
+ 					|| name.find("bike") != std::string::npos || name.find("car") != std::string::npos ? 3
+ 				: 0;
+ 			context = (context & ~(15u << 16)) | (vkind << 16);
+-			if (me.seat == 0 || me.driving) player |= 1u << 7;
++			if (me.seat == 0 || me.driving) {
++				player |= 1u << 7;
++				const game::Vehicle* state = round.vehicle(vehicle->id());
++				const auto boost = t ? t->settings().find("sprintDissipationTime") : decltype(t->settings().end()) {};
++				if ((state && state->legs()) || (t && boost != t->settings().end() && std::atof(boost->second.c_str()) > 0)) {
++					context |= 1u << 22;
++				}
++			}
+ 			if (world.seatGroupWeapon(0).weapon) player |= 1u << 9;
+ 			if (world.seatGroupWeapon(1).weapon) player |= 1u << 10;
+ 			if (world.seatGroupWeapon(2).weapon) player |= 1u << 11;
+@@ -1831,11 +1840,12 @@ void publishAndroidState(const host::HudWorld& world, const game::GameWorld& rou
+ 		if (me.squadLeader) context |= 1u << 12;
+ 		if (me.squad > 0) context |= 1u << 13;
+ 		context |= (static_cast<unsigned>(me.pose) & 3u) << 14;
+-		// the spawn screen (1, a spawn screen for the touch controls' layouts) whenever it is up: dead, down, or
+-		// opened alive to change the kit
++		// the spawn screen (HUD mode 1, a spawn screen for the touch controls' layouts) whenever it is up: dead,
++		// down, or opened alive to change the kit
+ 		hudMode = commanderScreen ? 16
+-			: dice::main::deploymentScreenShown(me.alive, g_deploymentOpen, g_spawnScreenHidden) ? 1
+-			: g_bigMap || scoreboard ? 10
++			: dice::main::deploymentScreenShown(me.alive, g_deploymentOpen, g_spawnScreenHidden) ? 2
++			: scoreboard ? 10
++			: g_bigMap ? 41
+ 			: 0;
+ 	}
+ 	android::publishState(0, static_cast<int>(player));
+@@ -11709,6 +11719,9 @@ int runGame(Options& options, Session& session)
+ 			squadRequests.localPlayer = hudLocal();
+ 			squadRequests.tick(seconds);
+ 			questions.tick(seconds);
++#if defined(__ANDROID__)
++			dice::hfe::android::publishQuestion(questions.front() != nullptr);
++#endif
+ 			// The local round's offer of command to our player (offline the
+ 			// game posts 2/0x23 itself, 0x004c5070).
+ 			if (!joinedServer() && round.localPlayer() >= 0) {

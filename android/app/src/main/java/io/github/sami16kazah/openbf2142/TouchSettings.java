@@ -80,6 +80,12 @@ final class TouchSettings {
     int pedals;
     /** The one-time tips already shown (FpsPad's TIP_* bits). */
     int tips;
+    /** A gamepad: what its buttons do; the right stick's look speed on foot (percent; turrets and aircraft have the
+     *  touch sticks' speeds); the sticks' dead zone (percent of their travel); up and down turned round for looking
+     *  and turrets; AIM zooms while its button is held (off: each press zooms in or out). */
+    PadMap pad = new PadMap();
+    int padLook = 100, padDead = 12;
+    boolean padInvertY, padAimHold = true;
 
     static TouchSettings load(Context c) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -114,6 +120,11 @@ final class TouchSettings {
         s.gyro = clamp(p.getInt("gyro", s.gyro), GYRO_OFF, GYRO_ZOOMED);
         s.gyroSpeed = clamp(p.getInt("gyroSpeed", s.gyroSpeed), 25, 300);
         s.gyroInvertY = p.getBoolean("gyroInvertY", false);
+        s.pad = PadMap.read(p.getString("pad", ""));
+        s.padLook = clamp(p.getInt("padLook", s.padLook), 25, 300);
+        s.padDead = clamp(p.getInt("padDead", s.padDead), 5, 40);
+        s.padInvertY = p.getBoolean("padInvertY", s.padInvertY);
+        s.padAimHold = p.getBoolean("padAimHold", s.padAimHold);
         return s;
     }
 
@@ -129,7 +140,10 @@ final class TouchSettings {
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
                 .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax)
                 .putBoolean("voice", voice).putInt("pedals", pedals)
-                .putInt("gyro", gyro).putInt("gyroSpeed", gyroSpeed).putBoolean("gyroInvertY", gyroInvertY).commit();   // on disk before the game process reads it
+                .putInt("gyro", gyro).putInt("gyroSpeed", gyroSpeed).putBoolean("gyroInvertY", gyroInvertY)
+                .putString("pad", pad.write()).putInt("padLook", padLook).putInt("padDead", padDead)
+                .putBoolean("padInvertY", padInvertY).putBoolean("padAimHold", padAimHold)
+                .commit();   // on disk before the game process reads it
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */

@@ -158,6 +158,30 @@ The user's copy is the DVD installer (InstallShield 10.5) with `BF2142_Update_1.
   0.0.0.0 entries. OpenSSL on Android comes from CPython's package (libssl_python.so, libcrypto_python.so).
 - Singleplayer and co-op list 32 and 64 beside 16 (scanMenuMaps, from the levels' server.zip layers).
 
+## Controls (patches/0002-gamepad-and-touch-state.patch, FpsPad.java, PadMap.java)
+
+- A gamepad is read by the app, not by the engine's own controller bindings: those share one axis between both
+  triggers and cannot fire from them, have no dead zone, no defaults and no pointer for the menus. FpsPad does its
+  buttons through the touch controls' press engine (minimum holds, checked zoom, reload and seats).
+- The left stick goes to the engine as an axis (`bf2142AndroidPadStick`, added to PIThrottle and PIYaw in Viewer.cpp
+  where W/A/S/D give 1): the soldier's walk (which squares it), driving, the rotors' collective and the network's
+  input words take fractions already. The dead zone is round and the rest of the travel linear.
+- The scoreboard and the big map are HUD modes 10 and 41. The game keeps the mouse under both, so a click fires:
+  for a finger they are screens that a tap closes (M for the map), for a gamepad play goes on under them. As one
+  mode, a held Tab turned the controls into a HUD screen that let go of it a tenth of a second later, and the map
+  could not be closed. With the pointer up as well (dead, the end of the round) both are published as any other
+  clickable screen.
+- The menus' pointer is the system cursor, which Android shows only for a real mouse: the app draws one for a
+  gamepad. The commander screen draws the game's own.
+- An aircraft's control map is published whatever the seat, so its gunners got the pilot's stick (inverted, and 1.7
+  times as fast): only the driver bit makes a pilot.
+- The gyroscope: with the display at ROTATION_90 the phone is turned counter-clockwise, so the screen's right is the
+  phone's -y and its up the phone's x (SDL's sensor code has the same). The signs were the other way round, in both
+  landscape directions.
+- A gamepad that goes away sends no "centred": `InputDeviceListener` lets go of everything it held.
+- `tools/test_controls.sh` runs the control classes on a PC against a model of the engine's side (which keys it
+  samples, and the words it publishes), at 60 and at 20 fps and with those words up to two frames late.
+
 ## Phone notes (to be confirmed on the A25)
 
 - SDL_GPU on Mali-G68 / Vulkan 1.1: untested.
